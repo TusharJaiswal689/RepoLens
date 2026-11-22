@@ -1,0 +1,11 @@
+__pycache__/
+*.env
+venv
+test/
+.env
+data/
+test
+*.json
+chromadb/
+test_docs/
+.vscode
