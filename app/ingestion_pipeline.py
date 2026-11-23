@@ -8,11 +8,8 @@ from llama_index.core.node_parser import SentenceSplitter
 from llama_index.embeddings.ollama import OllamaEmbedding
 import chromadb
 from llama_index.vector_stores.chroma import ChromaVectorStore
+from config import FILE_PATH, EMBED_MODEL, CHROMA_PATH, HASH_FILE
 
-EMBED_MODEL = "nomic-embed-text"
-FILE_PATH = Path("app/test_docs/OOPs_revision.pdf")
-HASH_FILE = Path("app/document_hashes.json")
-CHROMA_PATH = Path("app/chromadb")
 
 class IngestionPipeline:
 

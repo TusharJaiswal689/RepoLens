@@ -9,3 +9,4 @@ test
 chromadb/
 test_docs/
 .vscode
+Modelfile
