@@ -10,3 +10,5 @@ chromadb/
 test_docs/
 .vscode
 Modelfile
+test*
+json

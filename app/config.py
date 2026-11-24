@@ -14,7 +14,7 @@ from pathlib import Path
 
 EMBED_MODEL = "nomic-embed-text"
 FILE_PATH = Path("app/test_docs/OOPs_revision.pdf")
-HASH_FILE = Path("app/document_hashes.json")
+HASH_FILE = Path("app/json/document_hashes.json")
 CHROMA_PATH = Path("app/chromadb")
 
 GEN_MODEL = "qwen2.5:3b"
@@ -38,7 +38,6 @@ gen_model = Ollama(
     request_timeout=120.0,
     thinking=False,
     context_window=4096,
-    system_prompt="You are a helpful assistant. /no_think"
 )
 
 rewriter_model = Ollama(
@@ -92,7 +91,8 @@ keyword_retriever = BM25Retriever.from_defaults(
     nodes=nodes,
     similarity_top_k=5,
     # stemmer=custom_stemmer,
-    language="english"
+    language="english",
+    filters=filters
 )
 
 hybrid_retriever = QueryFusionRetriever(
