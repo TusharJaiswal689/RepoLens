@@ -33,7 +33,10 @@ class IngestionPipeline:
         
         print("Changes found. ")
         print("--- INITIALIZING THE PIPELINE ---\n")
-        documents = self.loader(self.pdf_path)
+
+        self.splitter = SentenceSplitter(chunk_size= self.chunk_size, chunk_overlap= self.chunk_overlap)
+        
+        documents = self.loader()
         nodes = self.chunker(documents)
         self.delete_existing_document()
         self.index = self.indexer(nodes)
@@ -128,10 +131,10 @@ class IngestionPipeline:
             f"Old vectors for {self.pdf_path.name}"
         )
 
-    def loader(self, file: Path):
+    def loader(self):
         print("--- LOADING THE PDF FILE ---\n")
         reader = PDFReader()
-        pdf_pages = reader.load_data(file=file)
+        pdf_pages = reader.load_data(file=self.pdf_path)
         print("--- FILE LOADED ---\n")
 
         print("--- CLEANING PDF ---\n")
@@ -146,12 +149,7 @@ class IngestionPipeline:
 
     def chunker(self, document: Document):
         print("--- CHUNKING FILE ---\n")
-        splitter = SentenceSplitter(
-            chunk_size= self.chunk_size,
-            chunk_overlap= self.chunk_overlap
-        )
-
-        return splitter.get_nodes_from_documents([document])
+        return self.splitter.get_nodes_from_documents([document])
 
     def indexer(self, nodes):
         print("--- INDEXING PDF ---")
