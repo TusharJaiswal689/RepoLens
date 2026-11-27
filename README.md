@@ -1,12 +1,56 @@
-# TestRAG
+# RepoLens
 
-A modular Retrieval-Augmented Generation (RAG) system built with Python, LlamaIndex, ChromaDB and locally hosted Ollama models.
+**Codebase intelligence for developer onboarding, powered by retrieval-augmented generation.**
 
-TestRAG is an iterative engineering project exploring how a basic document question-answering pipeline can evolve into a reliable, scalable retrieval system. Iteration 1 establishes the core ingestion, retrieval, generation, conversational memory and evaluation workflows.
+RepoLens is an evolving system designed to help developers understand unfamiliar software repositories through context-aware, source-grounded conversations. Its goal is to turn a codebase into an explorable knowledge source, connecting implementation details with the broader architecture and helping developers find where to begin, how components interact, and where to make changes.
 
-**Current milestone:** Iteration 1 — RAG fundamentals and framework integration.
+**Development status:** Iteration 1 complete — foundational RAG engine implemented. Repository-aware capabilities are planned, not yet available.
 
-## Features
+## Product vision
+
+Joining a project often means navigating unfamiliar directory structures, reading scattered documentation, tracing calls across files and reconstructing architectural decisions from source code. RepoLens aims to reduce that initial discovery effort by combining repository-aware indexing with retrieval and conversational explanations.
+
+The intended product will allow a developer to provide a repository, build a searchable representation of its source code and documentation, and ask questions about the project at both architectural and implementation levels. Answers should identify supporting files, symbols and line ranges so developers can inspect the evidence themselves rather than relying on generated explanations alone.
+
+### Intended use cases
+
+| Use case | Example question |
+|---|---|
+| Project onboarding | Where should I start reading this repository? |
+| Architecture exploration | What are the main components and how do they interact? |
+| Execution-flow tracing | What happens from an incoming API request to a database write? |
+| Symbol discovery | Where is authentication implemented and which modules use it? |
+| Dependency understanding | What other components depend on this service? |
+| Implementation navigation | Which files should I inspect before modifying this feature? |
+
+These are target workflows, not examples of functionality available in Iteration 1. RepoLens is intended to assist code exploration, not replace source inspection, tests or developer judgment.
+
+### Target product workflow
+
+```mermaid
+flowchart TD
+    A[Repository source and documentation] --> B[Repository ingestion and file filtering]
+    B --> C[Code-aware parsing and chunking]
+    C --> D[Symbol, path and line metadata]
+    D --> E[(Searchable repository index)]
+    D --> F[Code relationships and dependencies]
+    Q[Developer question] --> R[Context-aware retrieval]
+    E --> R
+    F --> R
+    R --> S[Reranking and context assembly]
+    S --> G[Grounded explanation]
+    G --> H[Source references and onboarding guidance]
+```
+
+*Conceptual target architecture; repository parsing, relationship extraction and source-linked answers are future capabilities. The initial repository-aware MVP will focus on Python repositories.*
+
+## Current implementation — Iteration 1
+
+The first iteration establishes the reusable RAG foundation behind RepoLens. A PDF-based fitness document serves as a controlled demonstration corpus for developing and testing ingestion, retrieval, generation, memory and evaluation before introducing source-code-specific complexity.
+
+The current application is a local CLI, not yet a repository onboarding tool. The following sections document the implemented system.
+
+### Implemented features
 
 - PDF ingestion, text cleaning and page-level metadata.
 - Sentence-based chunking and local embedding generation.
@@ -20,7 +64,7 @@ TestRAG is an iterative engineering project exploring how a basic document quest
 - Offline evaluation of generated responses and query latency.
 - Explicit dependency initialization and basic failure handling.
 
-## Architecture
+## Current architecture
 
 ```mermaid
 flowchart TD
@@ -122,15 +166,15 @@ These are baseline settings, not empirically optimized parameters. Fusion combin
 The main application modules and runtime directories are:
 
 ```text
-TestRAG/
+RepoLens/
 ├── app/
 │   ├── config.py
 │   ├── dependency.py
+│   ├── evaluate_rag.py
+│   ├── evaluation_generation.py
 │   ├── ingestion_pipeline.py
 │   ├── retrieval_pipeline.py
 │   ├── prompt_templates.py
-│   ├── evaluate_rag.py
-│   ├── evaluation_generation.py
 │   ├── data/
 │   │   └── 90DayGym.pdf
 │   ├── chromadb/
@@ -301,15 +345,28 @@ Basic conversational follow-ups and session isolation were also exercised during
 - Local model latency and evaluator reliability require further investigation.
 - No production API, authentication, deployment or load testing is included in this iteration.
 
-## Roadmap
+## Development roadmap
 
-| Iteration | Focus |
-|---|---|
-| 1 | RAG fundamentals, framework integration and baseline evaluation |
-| 2 | Ingestion reliability, document lifecycle and storage consistency |
-| 3 | Retrieval and generation quality, evaluation and grounding |
-| 4 | Repository-aware RAG for codebase understanding and developer onboarding |
-| 5 | Performance and scalability |
-| 6 | Application integration and deployment |
+| Iteration | Focus | Status |
+|---|---|---|
+| 1 | RAG fundamentals, framework integration, baseline evaluation and failure handling | Complete |
+| 2 | Ingestion reliability, parsing, metadata, document lifecycle and storage consistency | Planned |
+| 3 | Retrieval and generation quality, grounding, citations and reliable evaluation | Planned |
+| 4 | Repository-aware RAG, code navigation and developer onboarding | Planned — target portfolio MVP |
+| 5 | Performance and scalability | Planned |
+| 6 | Application integration and deployment | Planned |
+| 7 | Production hardening | Optional |
 
-Future iterations are planned directions rather than implemented capabilities.
+### Repository-aware MVP (Iteration 4)
+
+The planned MVP will focus on ingesting Python repositories, excluding irrelevant files, parsing source code into meaningful function and class units, and retaining file paths, symbol names and line ranges. Hybrid retrieval will combine semantic search with exact identifier matching. Cross-file context and import relationships will support explanations of architecture and execution flows.
+
+The intended onboarding experience includes a project overview, suggested reading order, explanations of important components, and conversational exploration with verifiable source references. Repository-specific evaluation questions will be used to assess whether answers retrieve and explain the appropriate code.
+
+### Longer-term direction
+
+After the repository-aware MVP, development will focus on incremental indexing, retrieval efficiency, latency, scalability and an application interface suitable for everyday developer use. Broader language support and production-grade access controls may be considered as the system matures. These are directions for future work, not commitments to a particular implementation or release date.
+
+---
+
+RepoLens was originally developed under the name TestRAG. Its first iteration establishes the retrieval and generation foundation; subsequent iterations will build the repository intelligence and onboarding experience on top of that foundation.
