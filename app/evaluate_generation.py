@@ -19,7 +19,7 @@ relevancy = RelevancyEvaluator(llm=llm)
 answer_relevancy = AnswerRelevancyEvaluator(llm=llm)
 correctness = CorrectnessEvaluator(llm=llm)
 
-with open("app/json/evaluation_results.json", "r") as file:
+with open("app/evaluation_docs/evaluation_results.json", "r") as file:
     results = json.load(file)
 
 async def evaluate_sample(sample):
@@ -66,7 +66,7 @@ async def main():
             for name, result in evaluations.items()
         }
 
-    with open("app/json/evaluated_results.json", "w") as file:
+    with open("app/evaluation_docs/evaluated_results.json", "w") as file:
         json.dump(results, file, indent=4)
 
 

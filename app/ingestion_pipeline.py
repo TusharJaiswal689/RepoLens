@@ -2,55 +2,66 @@ import re
 import hashlib
 import json
 from pathlib import Path
-from llama_index.core import Document, VectorStoreIndex, StorageContext
+
 from llama_index.readers.file import PDFReader
 from llama_index.core.node_parser import SentenceSplitter
-from llama_index.embeddings.ollama import OllamaEmbedding
-import chromadb
-from llama_index.vector_stores.chroma import ChromaVectorStore
-from config import FILE_PATH, EMBED_MODEL, CHROMA_PATH, HASH_FILE
+from llama_index.core.storage.docstore import SimpleDocumentStore
+from llama_index.core.ingestion import (
+    IngestionPipeline as LlamaIngestionPipeline,
+    IngestionCache,
+    DocstoreStrategy
+)
+
+from dependency import Dependencies
+from config import FILE_PATH, HASH_FILE, CACHE_PATH, DOCSTORE_PATH
 
 
 class IngestionPipeline:
 
     def __init__(self):
         self.pdf_path = FILE_PATH
+        if not self.pdf_path.is_file():
+            raise FileNotFoundError(
+                f"Source PDF not found: {self.pdf_path}"
+            )
+        
         self.chunk_size = 250
         self.chunk_overlap = 50
-        self.embed_model = OllamaEmbedding(model_name=EMBED_MODEL)
         self.current_hash = None
 
-        (
-            self.collection,
-            self.vector_store,
-            self.storage_context
-        ) = self.get_storage()
-            
+        self.embed_model = Dependencies.get_embed_model()
+        self.collection, self.vector_store = Dependencies.get_storage()
+
         self.index = self.return_unchanged_index()
+
         if self.index is not None:
-            print("--- Files unchanged. Finished Ingestion ---")
+            print("--- INGESTION SKIPPED---")
             return
         
-        print("Changes found. ")
         print("--- INITIALIZING THE PIPELINE ---\n")
 
         self.splitter = SentenceSplitter(chunk_size= self.chunk_size, chunk_overlap= self.chunk_overlap)
+        self.docstore = self.get_docstore()
+        self.cache = self.get_cache()
         
         documents = self.loader()
-        nodes = self.chunker(documents)
-        self.delete_existing_document()
-        self.index = self.indexer(nodes)
+        self.index = self.ingest(documents)
+
+        print("--- INGESTION COMPLETED ---")
+
+    # ====== STATICMETHODS ======
+    @staticmethod
+    def get_docstore():
+        if DOCSTORE_PATH.exists() and DOCSTORE_PATH.stat().st_size > 0:
+            return SimpleDocumentStore.from_persist_path(persist_path=str(DOCSTORE_PATH))
+        return SimpleDocumentStore()
 
     @staticmethod
-    def get_storage():
-        print("--- GETTING PERSISTENT STORAGE ---\n")
-        client = chromadb.PersistentClient(path=CHROMA_PATH)
-        collection = client.get_or_create_collection("90DayGym")
-        vector_store = ChromaVectorStore(chroma_collection=collection)
-        storage_context = StorageContext.from_defaults(vector_store=vector_store)
-
-        return collection, vector_store, storage_context
-
+    def get_cache():
+        if CACHE_PATH.exists() and CACHE_PATH.stat().st_size > 0:
+            return IngestionCache.from_persist_path(persist_path=str(CACHE_PATH))
+        return IngestionCache()
+    
     @staticmethod
     def clean_pdf(text:str) -> str:
         print("--- CLEANING PDF ---\n")
@@ -71,7 +82,7 @@ class IngestionPipeline:
         }
 
     @staticmethod
-    def calculate_hash(file_path : Path):
+    def get_current_hash(file_path : Path):
         print("--- CALCULATING HASH ---\n")
         content = file_path.read_bytes()
         return hashlib.sha256(content).hexdigest()
@@ -101,6 +112,7 @@ class IngestionPipeline:
         HASH_FILE.write_text(json.dumps(hashes, indent=40))
         print("--- HASH SAVED ---\n")
 
+    #====== INGESTION PIPELINE ======
     def get_existing_nodes(self):
         return self.collection.get(
             where={"source" : self.pdf_path.name},
@@ -108,61 +120,111 @@ class IngestionPipeline:
         )["ids"]
 
     def return_unchanged_index(self):
-        print("--- CHECKING FOR CHANGES IN INDEX ---")
-        self.current_hash = self.calculate_hash(self.pdf_path)
+        print("--- CHECKING FOR CHANGES IN INDEX ---\n")
+
+        self.current_hash = self.get_current_hash(self.pdf_path)
         stored_hash = self.get_stored_hash(self.pdf_path.name)
 
         if self.get_existing_nodes() and self.current_hash == stored_hash:
-                print("Documents unchanged. Skipping ingestion.\n")
+            print("Documents unchanged. Skipping ingestion.\n")
 
-                return 1
+            return Dependencies.get_index(
+                vector_store=self.vector_store,
+                embed_model=self.embed_model
+            )
+
         return None
-
-    def delete_existing_document(self):
-        existing_ids = self.get_existing_nodes()
-
-        if not existing_ids:
-            print("No existing vectors found.")
-            return
-        
-        self.collection.delete(ids=existing_ids)
-        print(
-            f"Deleted: {len(existing_ids)}"
-            f"Old vectors for {self.pdf_path.name}"
-        )
 
     def loader(self):
         print("--- LOADING THE PDF FILE ---\n")
         reader = PDFReader()
         pdf_pages = reader.load_data(file=self.pdf_path)
+
+        if not pdf_pages or not any(page.text.strip() for page in pdf_pages):
+            raise ValueError(
+                f"No readable text found in {self.pdf_path.name}"
+            )
+
+        metadata = self.get_metadata(self.pdf_path)
         print("--- FILE LOADED ---\n")
 
-        print("--- CLEANING PDF ---\n")
-        cleaned_pages = [self.clean_pdf(doc.text) for doc in pdf_pages]
-        full_pdf = "\n".join(cleaned_pages)
+        for i, page in enumerate(pdf_pages, start=1):
+            page.set_content(self.clean_pdf(page.text))
+            page.id_ = f"{self.pdf_path.name}:{i}"
+            page.metadata.update({
+                **metadata,
+                "page_number": i
+            })
 
-        return Document(
-            text=full_pdf,
-            id_=self.pdf_path.name,
-            metadata= self.get_metadata(self.pdf_path)
+        return pdf_pages
+
+    def ingest(self, documents):
+        print("------ EXECUTING INGESTION PIPELINE ------\n")
+
+        pipeline = LlamaIngestionPipeline(
+            transformations=[
+                self.splitter,
+                self.embed_model
+            ],
+            vector_store=self.vector_store,
+            docstore=self.docstore,
+            cache= self.cache,
+            docstore_strategy=DocstoreStrategy.UPSERTS
         )
 
-    def chunker(self, document: Document):
-        print("--- CHUNKING FILE ---\n")
-        return self.splitter.get_nodes_from_documents([document])
-
-    def indexer(self, nodes):
-        print("--- INDEXING PDF ---")
-        VectorStoreIndex(
-            nodes=nodes,
-            embed_model=self.embed_model,
-            storage_context=self.storage_context,
+        nodes = pipeline.run(
+            documents=documents,
             show_progress=True
         )
-        print("--- INDEXING COMPLETED ---\n")
 
-        self.save_hash(self.pdf_path.name, self.current_hash)
+        DOCSTORE_PATH.parent.mkdir(
+            parents=True,
+            exist_ok=True
+        )
 
-        return 1
+        CACHE_PATH.parent.mkdir(
+            parents=True,
+            exist_ok=True
+        )
 
-# IngestionPipeline()
+        pipeline.docstore.persist(persist_path=str(DOCSTORE_PATH))
+
+        pipeline.cache.persist(persist_path=str(CACHE_PATH))
+
+        self.save_hash(
+            self.pdf_path.name,
+            self.current_hash
+        )
+
+        print(f"Processed {len(nodes)} nodes.")
+
+        return Dependencies.get_index(
+            vector_store=self.vector_store,
+            embed_model=self.embed_model
+        )
+
+if __name__=="__main__":
+    try:
+        ingestion = IngestionPipeline()
+
+    except FileNotFoundError as e:
+        print(f"File error: {e}")
+        raise SystemExit(1)
+
+    except PermissionError as e:
+        print(f"Permission error: {e}")
+        raise SystemExit(1)
+
+    except Exception as e:
+        print(f"Ingestion failed [{type(e).__name__}]: {e}")
+        raise SystemExit(1)
+
+    # retriever = ingestion.index.as_retriever(similarity_top_k=3)
+
+    # results = retriever.retrieve("What exercises should I do on Day 1?")
+
+    # for result in results:
+    #     print(f"NODE ID: {result.node.node_id}")
+    #     print(f"REF DOC ID: {result.node.ref_doc_id}")
+    #     print(f"SCORE: {result.score}")
+    #     print(f"TEXT: {result.node.text}\n")

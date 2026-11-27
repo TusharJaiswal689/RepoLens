@@ -1,4 +1,4 @@
-# RAG
+# ===== LLAMAINDEX =====
 llama-index
 llama-index-llms-ollama
 llama-index-readers-file
@@ -9,24 +9,20 @@ llama-index-embeddings-ollama
 llama-index-vector-stores-chroma
 # llama-index-vector-stores-pinecone
 
-# reranking
+# ===== RERANKER =====
 sentence-transformers
-torch
 
-# web scraping
+# ===== WEB SCRAPPING =====
 # crawl4ai
 
-# vector db
+# ===== VECTOR DB =====
 chromadb
 # pinecone
 
-# frontend
-# streamlit
-
-# API & Server
+# ===== API & SERVER =====
 # fastapi
 # uvicorn
 
-# Docs
+# ===== FILE HANDLING =====
 # pypdf
 # python-docx

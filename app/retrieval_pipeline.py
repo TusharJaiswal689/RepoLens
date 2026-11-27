@@ -1,15 +1,61 @@
+from time import perf_counter
+
 from llama_index.core.schema import QueryBundle
 from llama_index.core.llms import ChatMessage, MessageRole
-from time import perf_counter
-from config import gen_model, reranker, rewriter_model, hybrid_retriever
-from prompt_templates import QA_TEMPLATE, REWRITE_TEMPLATE
+from llama_index.core import get_response_synthesizer
+from llama_index.core.memory import Memory
+from llama_index.core.base.response.schema import Response
+
+from dependency import Dependencies
+from prompt_templates import QA_TEMPLATE, REWRITE_TEMPLATE, REFINE_TEMPLATE
 
 class RetrievalPipeline:
     def __init__(self):
-        self.qa_template = QA_TEMPLATE
-        self.rewrite_template = REWRITE_TEMPLATE
-        self.history = []
-        self.max_history_turns = 3
+        print("--- INITIALIZING RETRIEVAL PIPELINE ---")
+
+        # Storage and indexed nodes
+        collection, vector_store = Dependencies.get_storage()
+        nodes = Dependencies.get_nodes(collection)
+
+        # Models
+        embed_model = Dependencies.get_embed_model()
+        gen_model = Dependencies.get_gen_model()
+        self.rewriter_model = Dependencies.get_rewriter_model()
+        self.reranker = Dependencies.get_reranker()
+
+        # Index and filters
+        index = Dependencies.get_index(vector_store, embed_model)
+        filters = Dependencies.get_filters()
+
+        # Retrievers
+        semantic_retriever = Dependencies.get_semantic_retriever(
+            index, filters
+        )
+
+        keyword_retriever = Dependencies.get_keyword_retriever(
+            nodes, filters
+        )
+
+        self.hybrid_retriever = Dependencies.get_hybrid_retriever(
+            semantic_retriever,
+            keyword_retriever
+        )
+
+        # Memory
+        self.memory = Memory.from_defaults(
+            session_id="test_session",
+            token_limit=1000
+        )
+
+        # Response synthesizer
+        self.synthesizer = get_response_synthesizer(
+            llm=gen_model,
+            response_mode="compact",
+            text_qa_template=QA_TEMPLATE,
+            refine_template=REFINE_TEMPLATE
+        )
+
+        print("--- RETRIEVAL PIPELINE INITIALIZED ---")
 
     # ====== HELPER FUNCTIONS ======
     @staticmethod
@@ -32,53 +78,67 @@ class RetrievalPipeline:
 
     # ====== RETRIEVAL PIPELINE ======
     def query(self, query: str):
+        query = query.strip()
+        if not query:
+            raise ValueError("Query cannot be empty.")
+        
         start = perf_counter()
 
         rewritten_query = self.rewrite_query(query)
         retrieved_chunks = self.retrieve_chunks(rewritten_query)
         reranked_chunks = self.rerank_chunks(rewritten_query, retrieved_chunks)
-        answer = self.generate_response(query, reranked_chunks)
+        response = self.generate_response(query, reranked_chunks)
 
         final = perf_counter() - start
-        print(f"Total Time: {final:2f}")
+        print(f"Total Time: {final:.2f}")
+
         return {
             "query":query,
             "rewritten_query":rewritten_query,
-            "contexts":[node.node.text for node in reranked_chunks],
-            "answer":answer,
-            "latency":f"{final:2f}"
+            "contexts":[node.node.text for node in response.source_nodes],
+            "answer":response.response,
+            "latency":round(final, 2)
         }
 
     def rewrite_query(self, query: str) -> str:
-        recent_history = self.history[-2*self.max_history_turns:]
+        recent_history = self.memory.get()
         conversation = self.format_history(recent_history)
 
-        prompt = self.rewrite_template.format_messages(
+        prompt = REWRITE_TEMPLATE.format_messages(
             query=query,
             history=conversation
         )
 
         start = perf_counter()
-        response = rewriter_model.chat(prompt)
+        response = self.rewriter_model.chat(prompt)
         rewriting_time = perf_counter()-start
         print(f"Rewriting Time: {rewriting_time:2f}\n")
-        rewritten_query = response.message.content.strip()
+
+        rewritten_query = (response.message.content or "").strip()
+
+        if not rewritten_query:
+            print("Query rewriting returned empty content. Using original query.")
+            rewritten_query = query
+
         print(f"\nREWRITTEN QUERY: {rewritten_query}\n")
         return rewritten_query
 
     def retrieve_chunks(self, rewritten_query: str):
         print("Retrieving Chunks...")
         start = perf_counter()
-        retrieved_chunks = hybrid_retriever.retrieve(rewritten_query)
+        retrieved_chunks = self.hybrid_retriever.retrieve(rewritten_query)
         retrieval_time = perf_counter() - start
         print(f"Retrieval Time: {retrieval_time:2f}\n")
         # self.show_results("NORERANK", retrieved_chunks)
         return retrieved_chunks
 
     def rerank_chunks(self, rewritten_query: str, retrieved_chunks):
+        if not retrieved_chunks:
+            return []
+
         print("Reranking Chunks...")
         start = perf_counter()
-        reranked_chunks = reranker.postprocess_nodes(
+        reranked_chunks = self.reranker.postprocess_nodes(
             retrieved_chunks,
             query_bundle=QueryBundle(query_str=rewritten_query)
         )
@@ -87,39 +147,56 @@ class RetrievalPipeline:
         # self.show_results("RERANK", reranked_chunks)
         return reranked_chunks
 
-    def generate_response(self, og_query: str, reranked_chunks) -> str:
-        context = "\n\n".join(
-            f"[Chunk {i}]\n{node.node.text}"
-            for i, node in enumerate(reranked_chunks, start=1)
-        )
-        recent_history = self.history[2*self.max_history_turns:]
-        # print(context)
-        conversation = self.format_history(recent_history)
-        # print(conversation)
-
-        messages = self.qa_template.format_messages(
-            context=context,
-            history=conversation,
-            query=og_query
-        )
+    def generate_response(self, og_query: str, reranked_chunks):
+        conversation = self.format_history(self.memory.get())
 
         start = perf_counter()
-        response = gen_model.chat(messages)
+
+        if not reranked_chunks:
+            response = Response(
+                response="I cannot determine the answer from the document.",
+                source_nodes=[]
+            )
+        else:
+            response = self.synthesizer.synthesize(
+                query=og_query,
+                nodes=reranked_chunks,
+                history=conversation
+            )
+
         response_time = perf_counter() - start
-        answer = response.message.content
-        print(f"Response Time: {response_time:2f}")
-        self.history.append(ChatMessage(role=MessageRole.USER, content=og_query))
-        self.history.append(ChatMessage(role=MessageRole.ASSISTANT, content=answer))
+        answer = response.response
 
-        return answer
+        print(f"Response Time: {response_time:.2f}")
 
-if __name__=="__main__":
-    pipeline = RetrievalPipeline()
+        self.memory.put(
+            ChatMessage(role=MessageRole.USER, content=og_query)
+        )
+        self.memory.put(
+            ChatMessage(role=MessageRole.ASSISTANT, content=answer)
+        )
+
+        return response
+
+if __name__ == "__main__":
+    try:
+        pipeline = RetrievalPipeline()
+    except Exception as e:
+        print(f"Initialization failed [{type(e).__name__}]: {e}")
+        raise SystemExit(1)
+
     while True:
         query = input("You: ").strip()
+
         if query.lower() == "exit":
             break
+
         if not query:
             continue
-        result = pipeline.query(query)
-        print(result["answer"])
+
+        try:
+            result = pipeline.query(query)
+            print(result["answer"])
+
+        except Exception as e:
+            print(f"Query failed [{type(e).__name__}]: {e}")
