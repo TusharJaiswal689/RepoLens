@@ -12,7 +12,7 @@ from llama_index.core.retrievers import QueryFusionRetriever
 from llama_index.core.llms import MockLLM
 from llama_index.core.vector_stores.utils import metadata_dict_to_node
 
-from config import (
+from app.config import (
     CHROMA_PATH,
     EMBED_MODEL,
     GEN_MODEL,

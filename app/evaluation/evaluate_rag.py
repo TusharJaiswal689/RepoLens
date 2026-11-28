@@ -1,5 +1,5 @@
 import json
-from retrieval_pipeline import RetrievalPipeline
+from app.retriever.retrieval_pipeline import RetrievalPipeline
 
 with open("app/evaluation_docs/evaluation_dataset.json", "r") as file:
     dataset = json.load(file)

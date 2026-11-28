@@ -6,8 +6,8 @@ from llama_index.core import get_response_synthesizer
 from llama_index.core.memory import Memory
 from llama_index.core.base.response.schema import Response
 
-from dependency import Dependencies
-from prompt_templates import QA_TEMPLATE, REWRITE_TEMPLATE, REFINE_TEMPLATE
+from app.dependency import Dependencies
+from app.retriever.prompt_templates import QA_TEMPLATE, REWRITE_TEMPLATE, REFINE_TEMPLATE
 
 class RetrievalPipeline:
     def __init__(self):

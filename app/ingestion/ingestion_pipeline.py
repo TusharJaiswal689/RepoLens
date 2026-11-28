@@ -12,18 +12,16 @@ from llama_index.core.ingestion import (
     DocstoreStrategy
 )
 
-from dependency import Dependencies
-from config import FILE_PATH, HASH_FILE, CACHE_PATH, DOCSTORE_PATH
+from app.dependency import Dependencies
+from app.config import FILE_PATH, HASH_FILE, CACHE_PATH, DOCSTORE_PATH
+from app.ingestion.file_validation import FileValidation, FileValidationError
 
 
 class IngestionPipeline:
 
     def __init__(self):
-        self.pdf_path = FILE_PATH
-        if not self.pdf_path.is_file():
-            raise FileNotFoundError(
-                f"Source PDF not found: {self.pdf_path}"
-            )
+        validator = FileValidation()
+        self.pdf_path = validator.validate_file(FILE_PATH)
         
         self.chunk_size = 250
         self.chunk_overlap = 50
@@ -134,7 +132,7 @@ class IngestionPipeline:
             )
 
         return None
-
+    
     def loader(self):
         print("--- LOADING THE PDF FILE ---\n")
         reader = PDFReader()
@@ -207,6 +205,10 @@ if __name__=="__main__":
     try:
         ingestion = IngestionPipeline()
 
+    except FileValidationError as e:
+        print(f"File validation failed [{e.code.value}]: {e.message}")
+        raise SystemExit(1)
+    
     except FileNotFoundError as e:
         print(f"File error: {e}")
         raise SystemExit(1)
