@@ -1,27 +1,33 @@
+from platform import node
 import re
 import hashlib
 import json
 from pathlib import Path
 
-from llama_index.readers.file import PDFReader
-from llama_index.core.node_parser import SentenceSplitter
+from llama_index.core.node_parser import SentenceSplitter, MarkdownNodeParser
 from llama_index.core.storage.docstore import SimpleDocumentStore
 from llama_index.core.ingestion import (
     IngestionPipeline as LlamaIngestionPipeline,
     IngestionCache,
     DocstoreStrategy
 )
+from networkx import nodes
 
 from app.dependency import Dependencies
 from app.config import FILE_PATH, HASH_FILE, CACHE_PATH, DOCSTORE_PATH
 from app.ingestion.file_validation import FileValidation, FileValidationError
+from app.ingestion.doc_loader import DocumentLoader
+from app.ingestion.chunking import DocumentChunker
+from app.evaluation.chunking_diagnostics import chunking_diagnostics
 
+class NoUsableContentError(Exception):
+    pass
 
 class IngestionPipeline:
 
     def __init__(self):
         validator = FileValidation()
-        self.pdf_path = validator.validate_file(FILE_PATH)
+        self.file_path = validator.validate_file(FILE_PATH)
         
         self.chunk_size = 250
         self.chunk_overlap = 50
@@ -38,7 +44,18 @@ class IngestionPipeline:
         
         print("--- INITIALIZING THE PIPELINE ---\n")
 
-        self.splitter = SentenceSplitter(chunk_size= self.chunk_size, chunk_overlap= self.chunk_overlap)
+        self.splitter = DocumentChunker(
+            sentence_splitter=SentenceSplitter(
+                chunk_size=self.chunk_size,
+                chunk_overlap=self.chunk_overlap,
+                include_metadata=True,
+            ),
+            markdown_parser=MarkdownNodeParser(
+                include_metadata=True,
+            ),
+            structure_aware=True,
+        )
+
         self.docstore = self.get_docstore()
         self.cache = self.get_cache()
         
@@ -46,6 +63,8 @@ class IngestionPipeline:
         self.index = self.ingest(documents)
 
         print("--- INGESTION COMPLETED ---")
+
+        return self.index, 
 
     # ====== STATICMETHODS ======
     @staticmethod
@@ -63,21 +82,9 @@ class IngestionPipeline:
     @staticmethod
     def clean_pdf(text:str) -> str:
         print("--- CLEANING PDF ---\n")
-        text = re.sub(r"^\s*[•*▪-]+\s*$", "", text, flags=re.MULTILINE)
-        text = re.sub(r"\n{3,}", "\n\n", text)
+        # text = re.sub(r"^\s*[•*▪-]+\s*$", "", text, flags=re.MULTILINE)
+        # text = re.sub(r"\n{3,}", "\n\n", text)
         return text.strip()
-
-    @staticmethod
-    def get_metadata(path: Path):
-        print("--- GETTING METADATA ---\n")
-
-        topic = input(f"Topic for {path.name}: ")
-
-        return {
-            "source" : path.name,
-            "document_type" : path.suffix,
-            "topic" : topic
-        }
 
     @staticmethod
     def get_current_hash(file_path : Path):
@@ -113,15 +120,22 @@ class IngestionPipeline:
     #====== INGESTION PIPELINE ======
     def get_existing_nodes(self):
         return self.collection.get(
-            where={"source" : self.pdf_path.name},
+            where={"source" : self.file_path.name},
             include=[]
         )["ids"]
 
     def return_unchanged_index(self):
         print("--- CHECKING FOR CHANGES IN INDEX ---\n")
 
-        self.current_hash = self.get_current_hash(self.pdf_path)
-        stored_hash = self.get_stored_hash(self.pdf_path.name)
+        self.current_hash = self.get_current_hash(self.file_path)
+        stored_hash = self.get_stored_hash(self.file_path.name)
+
+        existing_nodes = self.get_existing_nodes()
+
+        print(f"Current hash: {self.current_hash}")
+        print(f"Stored hash: {stored_hash}")
+        print(f"Hashes match: {self.current_hash == stored_hash}")
+        print(f"Existing vector nodes: {len(existing_nodes)}")
 
         if self.get_existing_nodes() and self.current_hash == stored_hash:
             print("Documents unchanged. Skipping ingestion.\n")
@@ -134,27 +148,59 @@ class IngestionPipeline:
         return None
     
     def loader(self):
-        print("--- LOADING THE PDF FILE ---\n")
-        reader = PDFReader()
-        pdf_pages = reader.load_data(file=self.pdf_path)
 
-        if not pdf_pages or not any(page.text.strip() for page in pdf_pages):
-            raise ValueError(
-                f"No readable text found in {self.pdf_path.name}"
+        print("--- LOADING DOCUMENT ---\n")
+
+        topic = input(f"Topic for {self.file_path.name}: ")
+
+        loader = DocumentLoader()
+        documents = loader.load_documents(self.file_path, topic)
+
+        usable_documents = []
+        skipped_units = []
+
+        for i, doc in enumerate(documents, start=1):
+
+            unit_number = doc.metadata.get("page_number", i)
+
+            doc.id_ = f"{self.file_path.name}:{unit_number}"
+
+            if doc.metadata["document_type"] == ".pdf":
+                doc.set_content(self.clean_pdf(doc.text))
+
+            if doc.text.strip():
+                usable_documents.append(doc)
+            else:
+                skipped_units.append(unit_number)
+
+        total_chars = sum(
+            len(doc.text) for doc in usable_documents
+        )
+
+        print("\n--- EXTRACTION SUMMARY ---")
+        print(f"Source: {self.file_path.name}")
+        print(f"Extracted units: {len(documents)}")
+        print(f"Usable units: {len(usable_documents)}")
+        print(f"Skipped units: {len(skipped_units)}")
+        print(f"Extracted characters: {total_chars}")
+
+        if skipped_units:
+            print(f"Skipped unit numbers: {skipped_units}")
+
+        if not usable_documents:
+            raise NoUsableContentError(
+                f"No usable text found in {self.file_path.name}"
             )
 
-        metadata = self.get_metadata(self.pdf_path)
-        print("--- FILE LOADED ---\n")
+        print("------ DOCUMENT LOADED ------\n")
 
-        for i, page in enumerate(pdf_pages, start=1):
-            page.set_content(self.clean_pdf(page.text))
-            page.id_ = f"{self.pdf_path.name}:{i}"
-            page.metadata.update({
-                **metadata,
-                "page_number": i
-            })
+        for doc in usable_documents:
+            print(f"\nDocument ID: {doc.id_}")
+            print(f"Metadata: {doc.metadata}")
+            print(doc.text)
 
-        return pdf_pages
+        return usable_documents
+        
 
     def ingest(self, documents):
         print("------ EXECUTING INGESTION PIPELINE ------\n")
@@ -175,6 +221,17 @@ class IngestionPipeline:
             show_progress=True
         )
 
+        chunking_diagnostics(
+            nodes=nodes,
+            strategy=(
+                "Format-specific chunking"
+                if self.splitter.structure_aware
+                else "SentenceSplitter"
+            ),
+            chunk_size=self.chunk_size,
+            sample_size=2,
+        )
+
         DOCSTORE_PATH.parent.mkdir(
             parents=True,
             exist_ok=True
@@ -190,7 +247,7 @@ class IngestionPipeline:
         pipeline.cache.persist(persist_path=str(CACHE_PATH))
 
         self.save_hash(
-            self.pdf_path.name,
+            self.file_path.name,
             self.current_hash
         )
 
@@ -217,16 +274,10 @@ if __name__=="__main__":
         print(f"Permission error: {e}")
         raise SystemExit(1)
 
+    except NoUsableContentError as e:
+        print(f"Content validation failed: {e}")
+        raise SystemExit(1)
+
     except Exception as e:
         print(f"Ingestion failed [{type(e).__name__}]: {e}")
         raise SystemExit(1)
-
-    # retriever = ingestion.index.as_retriever(similarity_top_k=3)
-
-    # results = retriever.retrieve("What exercises should I do on Day 1?")
-
-    # for result in results:
-    #     print(f"NODE ID: {result.node.node_id}")
-    #     print(f"REF DOC ID: {result.node.ref_doc_id}")
-    #     print(f"SCORE: {result.score}")
-    #     print(f"TEXT: {result.node.text}\n")

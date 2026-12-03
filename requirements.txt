@@ -26,3 +26,4 @@ chromadb
 # ===== FILE HANDLING =====
 # pypdf
 # python-docx
+pymupdf4llm

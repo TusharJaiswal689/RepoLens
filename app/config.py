@@ -2,10 +2,10 @@ from pathlib import Path
 
 # vector db
 CHROMA_PATH = Path("app/chromadb")
-COLLECTION_NAME = "testrag_iteration_2"
+COLLECTION_NAME = "testrag_iteration_1"
 
 # storage and data paths
-FILE_PATH = Path("app/data/OOPs_revision.pdf")
+FILE_PATH = Path("app/data/90DayGym.pdf")
 
 # persistence file paths
 HASH_FILE = Path("app/storage/document_hashes.json")
@@ -20,5 +20,4 @@ REWRITER_MODEL = "qwen2.5:3b"
 
 # file_validation.py
 MAX_FILE_SIZE = 50 * 1024 * 1024
-SUPPORTED_EXTS = {".pdf", ".txt", ".md"}
 

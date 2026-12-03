@@ -1,7 +1,8 @@
 from pathlib import Path
 from enum import Enum
 
-from app.config import MAX_FILE_SIZE, SUPPORTED_EXTS
+from app.config import MAX_FILE_SIZE
+from app.ingestion.readers_registry import READERS
 
 class FileErrorCode(Enum):
     FILE_NOT_FOUND = "FILE_NOT_FOUND"
@@ -48,7 +49,7 @@ class FileValidation:
                 raise FileValidationError(FileErrorCode.NOT_REGULAR_FILE, f"Path is not a regular file: {path}")
             
             ext = path.suffix.lower()
-            if ext not in SUPPORTED_EXTS:
+            if ext not in READERS:
                 raise FileValidationError(FileErrorCode.UNSUPPORTED_EXTENSION, f"Unsupported file extension: {ext}")
 
             file_size = path.stat().st_size
