@@ -3,9 +3,9 @@ __pycache__/
 venv
 test/
 data/
-test
 *.json
 chromadb
 .vscode
-test*
-misc*/
+storage/
+chromadb
+misc/

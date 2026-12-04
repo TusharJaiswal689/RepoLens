@@ -11,7 +11,6 @@ from llama_index.core.ingestion import (
     IngestionCache,
     DocstoreStrategy
 )
-from networkx import nodes
 
 from app.dependency import Dependencies
 from app.config import FILE_PATH, HASH_FILE, CACHE_PATH, DOCSTORE_PATH
@@ -19,6 +18,7 @@ from app.ingestion.file_validation import FileValidation, FileValidationError
 from app.ingestion.doc_loader import DocumentLoader
 from app.ingestion.chunking import DocumentChunker
 from app.evaluation.chunking_diagnostics import chunking_diagnostics
+from app.ingestion.metadata import MetadataValidationError
 
 class NoUsableContentError(Exception):
     pass
@@ -28,6 +28,7 @@ class IngestionPipeline:
     def __init__(self):
         validator = FileValidation()
         self.file_path = validator.validate_file(FILE_PATH)
+        self.document_id = DocumentLoader.get_document_id(self.file_path)
         
         self.chunk_size = 250
         self.chunk_overlap = 50
@@ -64,7 +65,6 @@ class IngestionPipeline:
 
         print("--- INGESTION COMPLETED ---")
 
-        return self.index, 
 
     # ====== STATICMETHODS ======
     @staticmethod
@@ -120,15 +120,17 @@ class IngestionPipeline:
     #====== INGESTION PIPELINE ======
     def get_existing_nodes(self):
         return self.collection.get(
-            where={"source" : self.file_path.name},
+            where={"logical_doc_id": self.document_id},
             include=[]
         )["ids"]
+
+        return result["ids"]
 
     def return_unchanged_index(self):
         print("--- CHECKING FOR CHANGES IN INDEX ---\n")
 
         self.current_hash = self.get_current_hash(self.file_path)
-        stored_hash = self.get_stored_hash(self.file_path.name)
+        stored_hash = self.get_stored_hash(self.document_id)
 
         existing_nodes = self.get_existing_nodes()
 
@@ -137,7 +139,7 @@ class IngestionPipeline:
         print(f"Hashes match: {self.current_hash == stored_hash}")
         print(f"Existing vector nodes: {len(existing_nodes)}")
 
-        if self.get_existing_nodes() and self.current_hash == stored_hash:
+        if existing_nodes and self.current_hash == stored_hash:
             print("Documents unchanged. Skipping ingestion.\n")
 
             return Dependencies.get_index(
@@ -163,7 +165,7 @@ class IngestionPipeline:
 
             unit_number = doc.metadata.get("page_number", i)
 
-            doc.id_ = f"{self.file_path.name}:{unit_number}"
+            doc.id_ = f"{self.document_id}:{unit_number}"
 
             if doc.metadata["document_type"] == ".pdf":
                 doc.set_content(self.clean_pdf(doc.text))
@@ -194,10 +196,10 @@ class IngestionPipeline:
 
         print("------ DOCUMENT LOADED ------\n")
 
-        for doc in usable_documents:
-            print(f"\nDocument ID: {doc.id_}")
-            print(f"Metadata: {doc.metadata}")
-            print(doc.text)
+        # for doc in usable_documents:
+        #     print(f"\nDocument ID: {doc.id_}")
+        #     print(f"Metadata: {doc.metadata}")
+        #     print(doc.text)
 
         return usable_documents
         
@@ -221,16 +223,16 @@ class IngestionPipeline:
             show_progress=True
         )
 
-        chunking_diagnostics(
-            nodes=nodes,
-            strategy=(
-                "Format-specific chunking"
-                if self.splitter.structure_aware
-                else "SentenceSplitter"
-            ),
-            chunk_size=self.chunk_size,
-            sample_size=2,
-        )
+        # chunking_diagnostics(
+        #     nodes=nodes,
+        #     strategy=(
+        #         "Format-specific chunking"
+        #         if self.splitter.structure_aware
+        #         else "SentenceSplitter"
+        #     ),
+        #     chunk_size=self.chunk_size,
+        #     sample_size=2,
+        # )
 
         DOCSTORE_PATH.parent.mkdir(
             parents=True,
@@ -247,7 +249,7 @@ class IngestionPipeline:
         pipeline.cache.persist(persist_path=str(CACHE_PATH))
 
         self.save_hash(
-            self.file_path.name,
+            self.document_id,
             self.current_hash
         )
 
@@ -277,7 +279,11 @@ if __name__=="__main__":
     except NoUsableContentError as e:
         print(f"Content validation failed: {e}")
         raise SystemExit(1)
-
+    
+    except MetadataValidationError as e:
+        print(f"Metadata validation failed: {e}")
+        raise SystemExit(1)
+    
     except Exception as e:
         print(f"Ingestion failed [{type(e).__name__}]: {e}")
         raise SystemExit(1)
