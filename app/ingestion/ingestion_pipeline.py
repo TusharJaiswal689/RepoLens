@@ -1,24 +1,24 @@
-from platform import node
-import re
+
 import hashlib
-import json
 from pathlib import Path
 
 from llama_index.core.node_parser import SentenceSplitter, MarkdownNodeParser
-from llama_index.core.storage.docstore import SimpleDocumentStore
 from llama_index.core.ingestion import (
     IngestionPipeline as LlamaIngestionPipeline,
     IngestionCache,
     DocstoreStrategy
 )
+from llama_index.core.vector_stores import MetadataFilters, ExactMatchFilter
 
 from app.dependency import Dependencies
-from app.config import FILE_PATH, HASH_FILE, CACHE_PATH, DOCSTORE_PATH
+from app.config import FILE_PATH, CACHE_PATH
 from app.ingestion.file_validation import FileValidation, FileValidationError
 from app.ingestion.doc_loader import DocumentLoader
 from app.ingestion.chunking import DocumentChunker
 from app.evaluation.chunking_diagnostics import chunking_diagnostics
 from app.ingestion.metadata import MetadataValidationError
+from app.ingestion.document_registry import DocumentRegistry
+from app.ingestion.document_lifecycle import DocumentLifecycle
 
 class NoUsableContentError(Exception):
     pass
@@ -35,7 +35,9 @@ class IngestionPipeline:
         self.current_hash = None
 
         self.embed_model = Dependencies.get_embed_model()
-        self.collection, self.vector_store = Dependencies.get_storage()
+        self.vector_store = Dependencies.get_vector_store()
+        self.docstore = Dependencies.get_docstore()
+        self.lifecycle = DocumentLifecycle(self.vector_store, self.docstore)
 
         self.index = self.return_unchanged_index()
 
@@ -57,7 +59,6 @@ class IngestionPipeline:
             structure_aware=True,
         )
 
-        self.docstore = self.get_docstore()
         self.cache = self.get_cache()
         
         documents = self.loader()
@@ -67,11 +68,6 @@ class IngestionPipeline:
 
 
     # ====== STATICMETHODS ======
-    @staticmethod
-    def get_docstore():
-        if DOCSTORE_PATH.exists() and DOCSTORE_PATH.stat().st_size > 0:
-            return SimpleDocumentStore.from_persist_path(persist_path=str(DOCSTORE_PATH))
-        return SimpleDocumentStore()
 
     @staticmethod
     def get_cache():
@@ -92,45 +88,26 @@ class IngestionPipeline:
         content = file_path.read_bytes()
         return hashlib.sha256(content).hexdigest()
 
-    @staticmethod
-    def get_stored_hash(source_id: str) -> str | None:
-        print("--- GETTING STORED HASH ---\n")
-        if not HASH_FILE.exists():
-            return None
-        hashes = json.loads(HASH_FILE.read_text())
-        return hashes.get(source_id)
-
-    @staticmethod
-    def save_hash(source_id: str, new_hash: str):
-        print("--- SAVING HASH ---\n")
-        if HASH_FILE.exists():
-            hashes = json.loads(HASH_FILE.read_text())
-        else:
-            hashes = {}
-        hashes[source_id] = new_hash
-
-        HASH_FILE.parent.mkdir(
-            parents= True,
-            exist_ok= True
-        )
-
-        HASH_FILE.write_text(json.dumps(hashes, indent=40))
-        print("--- HASH SAVED ---\n")
-
     #====== INGESTION PIPELINE ======
     def get_existing_nodes(self):
-        return self.collection.get(
-            where={"logical_doc_id": self.document_id},
-            include=[]
-        )["ids"]
+        filters = MetadataFilters(
+            filters=[
+                ExactMatchFilter(
+                    key="logical_doc_id",
+                    value=self.document_id
+                )
+            ]
+        )
 
-        return result["ids"]
+        nodes = self.vector_store.get_nodes(filters=filters)
+
+        return [node.node_id for node in nodes]
 
     def return_unchanged_index(self):
         print("--- CHECKING FOR CHANGES IN INDEX ---\n")
 
         self.current_hash = self.get_current_hash(self.file_path)
-        stored_hash = self.get_stored_hash(self.document_id)
+        stored_hash = DocumentRegistry.get_hash(self.document_id)
 
         existing_nodes = self.get_existing_nodes()
 
@@ -148,6 +125,18 @@ class IngestionPipeline:
             )
 
         return None
+
+    def get_stale_parent_ids(self, documents) -> set[str]:
+        existing_ids = self.lifecycle.get_existing_parent_ids(
+            self.document_id
+        )
+
+        incoming_ids = {
+            doc.id_
+            for doc in documents
+        }
+
+        return existing_ids - incoming_ids
     
     def loader(self):
 
@@ -218,10 +207,18 @@ class IngestionPipeline:
             docstore_strategy=DocstoreStrategy.UPSERTS
         )
 
+        changes = self.lifecycle.classify_document_units(
+            self.document_id,
+            documents
+        )
+
+        stale_parent_ids = changes["removed"]
+
         nodes = pipeline.run(
             documents=documents,
             show_progress=True
         )
+        self.lifecycle.delete_parent_units(stale_parent_ids)
 
         # chunking_diagnostics(
         #     nodes=nodes,
@@ -234,26 +231,26 @@ class IngestionPipeline:
         #     sample_size=2,
         # )
 
-        DOCSTORE_PATH.parent.mkdir(
-            parents=True,
-            exist_ok=True
-        )
-
         CACHE_PATH.parent.mkdir(
             parents=True,
             exist_ok=True
         )
 
-        pipeline.docstore.persist(persist_path=str(DOCSTORE_PATH))
-
         pipeline.cache.persist(persist_path=str(CACHE_PATH))
 
-        self.save_hash(
+        DocumentRegistry.save_hash(
             self.document_id,
             self.current_hash
         )
 
-        print(f"Processed {len(nodes)} nodes.")
+        print("\nDOCUMENT LIFECYCLE SUMMARY")
+        print("-" * 30)
+
+        for category, parent_ids in changes.items():
+            print(f"{category.capitalize()} units: {len(parent_ids)}")
+
+        print(f"Processed chunks: {len(nodes)}")
+        print("-" * 30)
 
         return Dependencies.get_index(
             vector_store=self.vector_store,

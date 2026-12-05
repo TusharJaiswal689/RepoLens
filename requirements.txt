@@ -9,6 +9,10 @@ llama-index-embeddings-ollama
 llama-index-vector-stores-chroma
 # llama-index-vector-stores-pinecone
 
+# postgres
+llama-index-vector-stores-postgres
+llama-index-storage-docstore-postgres
+
 # ===== RERANKER =====
 sentence-transformers
 

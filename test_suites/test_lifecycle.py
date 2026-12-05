@@ -1,30 +1,26 @@
+from llama_index.core.vector_stores import MetadataFilters
+
 from app.dependency import Dependencies
 
-collection, _ = Dependencies.get_storage()
+vector_store = Dependencies.get_vector_store()
 
-result = collection.get(
-    include=["metadatas", "documents"]
-)
+nodes = vector_store.get_nodes(filters=MetadataFilters(filters=[]))
 
-print(f"\nTotal stored nodes: {len(result['ids'])}")
+print(f"\nTotal stored nodes: {len(nodes)}")
 
 records = sorted(
-    zip(
-        result["ids"],
-        result["metadatas"],
-        result["documents"]
-    ),
-    key=lambda record: (
-        record[1].get("logical_doc_id", ""),
-        record[1].get("page_number", 0)
+    nodes,
+    key=lambda node: (
+        node.metadata.get("logical_doc_id", ""),
+        node.metadata.get("page_number", 0)
     )
 )
 
-for node_id, metadata, content in records:
+for node in records:
 
     print("\n------------------------------")
-    print(f"Node ID: {node_id}")
-    print(f"Logical ID: {metadata.get('logical_doc_id')}")
-    print(f"Parent ID: {metadata.get('ref_doc_id')}")
-    print(f"Page: {metadata.get('page_number')}")
-    print(f"Content: {content}")
+    print(f"Node ID: {node.node_id}")
+    print(f"Logical ID: {node.metadata.get('logical_doc_id')}")
+    print(f"Parent ID: {node.ref_doc_id}")
+    print(f"Page: {node.metadata.get('page_number')}")
+    print(f"Content: {node.text}")

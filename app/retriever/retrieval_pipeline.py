@@ -14,8 +14,8 @@ class RetrievalPipeline:
         print("--- INITIALIZING RETRIEVAL PIPELINE ---")
 
         # Storage and indexed nodes
-        collection, vector_store = Dependencies.get_storage()
-        nodes = Dependencies.get_nodes(collection)
+        vector_store = Dependencies.get_vector_store()
+        nodes = Dependencies.get_nodes(vector_store)
 
         # Models
         embed_model = Dependencies.get_embed_model()
@@ -129,7 +129,7 @@ class RetrievalPipeline:
         retrieved_chunks = self.hybrid_retriever.retrieve(rewritten_query)
         retrieval_time = perf_counter() - start
         print(f"Retrieval Time: {retrieval_time:2f}\n")
-        # self.show_results("NORERANK", retrieved_chunks)
+        self.show_results("NORERANK", retrieved_chunks)
         return retrieved_chunks
 
     def rerank_chunks(self, rewritten_query: str, retrieved_chunks):
@@ -144,7 +144,7 @@ class RetrievalPipeline:
         )
         reranking_time = perf_counter() - start
         print(f"Reranking Time: {reranking_time:2f}\n")
-        # self.show_results("RERANK", reranked_chunks)
+        self.show_results("RERANK", reranked_chunks)
         return reranked_chunks
 
     def generate_response(self, og_query: str, reranked_chunks):

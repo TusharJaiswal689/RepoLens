@@ -1,15 +1,34 @@
 from pathlib import Path
+import os
+from dotenv import load_dotenv
+
+load_dotenv()
+
+# PostgreSQL configuration
+DB_HOST = "localhost"
+DB_PORT = 5432
+DB_NAME = "repolens_db"
+DB_USER = "postgres"
+DB_PASSWORD = os.getenv("DB_PASSWORD")
+
+# PostgreSQL storage
+DB_SCHEMA = "public"
+VECTOR_TABLE = "embeddings"
+DOCSTORE_TABLE = "docstore"
+EMBED_DIM = 768
 
 # vector db
-CHROMA_PATH = Path("app/chromadb")
-COLLECTION_NAME = "testrag_iteration_1"
+# CHROMA_PATH = Path("app/chromadb")
+# COLLECTION_NAME = "testrag_iteration_1"
 
 # storage and data paths
-FILE_PATH = Path("app/data/90DayGym.pdf")
+# FILE_PATH = Path("app/data/90DayGym.pdf")
+# FILE_PATH = Path("app/data/control.txt")
+FILE_PATH = Path("app/data/lifecycle_test.pdf")
 
 # persistence file paths
-HASH_FILE = Path("app/storage/document_hashes.json")
-DOCSTORE_PATH = Path("app/storage/docstore.json")
+# HASH_FILE = Path("app/storage/document_hashes.json")
+# DOCSTORE_PATH = Path("app/storage/docstore.json")
 CACHE_PATH = Path("app/storage/ingestion_cache.json")
 
 # models
