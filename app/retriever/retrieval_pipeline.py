@@ -8,6 +8,8 @@ from llama_index.core.base.response.schema import Response
 
 from app.dependency import Dependencies
 from app.retriever.prompt_templates import QA_TEMPLATE, REWRITE_TEMPLATE, REFINE_TEMPLATE
+from app.database.database import ConversationStore
+from app.retriever.context_selector import select_recent_messages
 
 class RetrievalPipeline:
     def __init__(self):
@@ -41,11 +43,28 @@ class RetrievalPipeline:
             keyword_retriever
         )
 
-        # Memory
+        persisted_messages = ConversationStore.get_messages()
+        role_map = {
+            "user": MessageRole.USER,
+            "assistant": MessageRole.ASSISTANT
+        }
+
+        chat_history= [
+            ChatMessage(
+                role=role_map[message["role"]],
+                content=message["content"]
+            )
+            for message in persisted_messages
+        ]
+
+        chat_history = select_recent_messages(chat_history, 1000)
+
         self.memory = Memory.from_defaults(
-            session_id="test_session",
+            chat_history=chat_history,
             token_limit=1000
         )
+
+        print(f"Loaded {len(chat_history)} messages into memory.\n")
 
         # Response synthesizer
         self.synthesizer = get_response_synthesizer(
@@ -169,14 +188,21 @@ class RetrievalPipeline:
 
         print(f"Response Time: {response_time:.2f}")
 
+        ConversationStore.save_turn(
+            user_message=og_query,
+            assistant_message=answer
+        )
+
         self.memory.put(
             ChatMessage(role=MessageRole.USER, content=og_query)
         )
+
         self.memory.put(
             ChatMessage(role=MessageRole.ASSISTANT, content=answer)
         )
 
         return response
+    
 
 if __name__ == "__main__":
     try:

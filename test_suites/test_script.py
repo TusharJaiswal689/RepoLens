@@ -1,27 +1,7 @@
-from pathlib import Path
-from llama_index.readers.file import MarkdownReader
+from llama_index.core.utils import get_tokenizer
 
-from app.ingestion.readers_registry import TextReader
+tokenizer = get_tokenizer()
 
-path = Path("app/data/test.md")
+sample = "How do I keep getting stronger?"
 
-readers = {
-    "TextReader": TextReader(),
-    "MarkdownReader": MarkdownReader()
-}
-
-for name, reader in readers.items():
-    documents = reader.load_data(file=path)
-
-    print(f"\n{'=' * 50}")
-    print(name)
-    print(f"Document count: {len(documents)}")
-    print(f"{'=' * 50}")
-
-    for i, doc in enumerate(documents, start=1):
-
-        print(f"\n--- Document {i} ---")
-        print(f"Metadata: {doc.metadata}")
-        print(f"Content length: {len(doc.text)}")
-        print("\nContent:")
-        print(doc.text)
+print("Token count:", len(tokenizer(sample)))
