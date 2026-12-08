@@ -6,10 +6,10 @@ llama-index-retrievers-bm25
 # llama-index-readers-web
 # trafilatura
 llama-index-embeddings-ollama
-llama-index-vector-stores-chroma
+# llama-index-vector-stores-chroma
 # llama-index-vector-stores-pinecone
 
-# postgres
+# ===== LLAMAINDEX POSTGRES =====
 llama-index-vector-stores-postgres
 llama-index-storage-docstore-postgres
 
@@ -20,7 +20,7 @@ sentence-transformers
 # crawl4ai
 
 # ===== VECTOR DB =====
-chromadb
+# chromadb
 # pinecone
 
 # ===== API & SERVER =====
@@ -31,3 +31,13 @@ chromadb
 # pypdf
 # python-docx
 pymupdf4llm
+
+# ===== DATABASE =====
+sqlalchemy
+psycopg2-binary
+
+# ===== CONFIGURATION =====
+python-dotenv
+
+# ===== TESTING =====
+pytest

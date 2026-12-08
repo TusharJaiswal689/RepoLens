@@ -1,37 +1,36 @@
 from uuid import uuid4
 
+import pytest
+
 from app.database.ops.document_registry import DocumentRegistry
 
-document_id = f"registry_test_{uuid4().hex}.txt"
 
-try:
-    # Test 1: Nonexistent document
-    assert DocumentRegistry.get_hash(document_id) is None
-    print("Missing document lookup: PASS")
-
-    # Test 2: Insert
-    DocumentRegistry.save_hash(document_id, "test_hash_1")
-
-    assert DocumentRegistry.get_hash(document_id) == "test_hash_1"
-    print("Hash insertion: PASS")
-
-    # Test 3: Update
-    DocumentRegistry.save_hash(document_id, "test_hash_2")
-
-    assert DocumentRegistry.get_hash(document_id) == "test_hash_2"
-    print("Hash update: PASS")
-
-    # Test 4: Delete
+@pytest.fixture
+def registry_document_id():
+    document_id = f"registry_test_{uuid4().hex}.txt"
+    yield document_id
     DocumentRegistry.delete(document_id)
 
-    assert DocumentRegistry.get_hash(document_id) is None
-    print("Document deletion: PASS")
 
-    # Test 5: Repeated deletion
-    DocumentRegistry.delete(document_id)
-    print("Repeated deletion: PASS")
+@pytest.mark.integration
+def test_document_registry_missing_lookup(registry_document_id):
+    DocumentRegistry.delete(registry_document_id)
+    assert DocumentRegistry.get_hash(registry_document_id) is None
 
-finally:
-    DocumentRegistry.delete(document_id)
 
-print("\nALL REGISTRY TESTS PASSED")
+@pytest.mark.integration
+def test_document_registry_insert_and_update(registry_document_id):
+    DocumentRegistry.save_hash(registry_document_id, "test_hash_1")
+    assert DocumentRegistry.get_hash(registry_document_id) == "test_hash_1"
+
+    DocumentRegistry.save_hash(registry_document_id, "test_hash_2")
+    assert DocumentRegistry.get_hash(registry_document_id) == "test_hash_2"
+
+
+@pytest.mark.integration
+def test_document_registry_delete_is_idempotent(registry_document_id):
+    DocumentRegistry.save_hash(registry_document_id, "test_hash")
+    DocumentRegistry.delete(registry_document_id)
+    DocumentRegistry.delete(registry_document_id)
+
+    assert DocumentRegistry.get_hash(registry_document_id) is None
