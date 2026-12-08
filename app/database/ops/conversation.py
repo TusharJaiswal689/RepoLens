@@ -1,8 +1,8 @@
 
 from sqlalchemy import select
 
-from app.database.db_config import SessionLocal
-from app.database.conversation_model import ConversationMessage
+from app.core.db_config import SessionLocal
+from app.database.models.conversation_model import ConversationMessage
 
 
 class ConversationStore:

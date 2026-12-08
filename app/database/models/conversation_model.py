@@ -4,7 +4,7 @@ from datetime import datetime
 from sqlalchemy import Integer, String, Text, DateTime, func
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.database.db_config import Base
+from app.core.db_config import Base
 
 
 class ConversationMessage(Base):

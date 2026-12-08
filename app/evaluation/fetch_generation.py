@@ -17,5 +17,5 @@ for i, sample in enumerate(dataset, start=1):
 
     results.append(result)
 
-with open("app/evaluation_docs/evaluation_results.json", "w") as file:
+with open("app/evaluation_docs/response_results.json", "w") as file:
     json.dump(results, file, indent=4)

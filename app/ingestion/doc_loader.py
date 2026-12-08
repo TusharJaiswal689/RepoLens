@@ -2,8 +2,8 @@ from pathlib import Path
 
 from llama_index.core import Document
 
-from app.ingestion.readers_registry import READERS
-from app.ingestion.metadata import MetadataBuilder
+from app.file_handling.readers_registry import READERS
+from app.file_handling.metadata import MetadataBuilder
 
 class DocumentLoader:
 

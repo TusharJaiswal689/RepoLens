@@ -1,8 +1,8 @@
 from pathlib import Path
 from enum import Enum
 
-from app.config import MAX_FILE_SIZE
-from app.ingestion.readers_registry import READERS
+from app.core.config import MAX_FILE_SIZE
+from app.file_handling.readers_registry import READERS
 
 class FileErrorCode(Enum):
     FILE_NOT_FOUND = "FILE_NOT_FOUND"

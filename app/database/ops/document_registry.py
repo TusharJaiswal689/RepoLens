@@ -1,6 +1,6 @@
 from contextlib import closing
 
-from app.dependency import Dependencies
+from app.core.dependency import Dependencies
 
 
 class DocumentRegistry:

@@ -1,6 +1,6 @@
 from llama_index.core.schema import TextNode
-from app.dependency import Dependencies
-from app.config import EMBED_DIM
+from app.core.dependency import Dependencies
+from app.core.config import EMBED_DIM
 
 vector_store = Dependencies.get_vector_store()
 docstore = Dependencies.get_docstore()

@@ -3,7 +3,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker, DeclarativeBase
 from urllib.parse import quote_plus
 
-from app.config import (
+from app.core.config import (
     DB_HOST,
     DB_PORT,
     DB_NAME,

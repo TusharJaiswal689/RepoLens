@@ -3,7 +3,7 @@ from llama_index.core.vector_stores import (
     ExactMatchFilter
 )
 
-from app.ingestion.document_registry import DocumentRegistry
+from app.database.ops.document_registry import DocumentRegistry
 
 
 class DocumentLifecycle:
@@ -12,9 +12,7 @@ class DocumentLifecycle:
         self.vector_store = vector_store
         self.docstore = docstore
 
-    def get_existing_parent_ids(
-        self, logical_doc_id: str
-    ) -> set[str]:
+    def get_existing_parent_ids(self, logical_doc_id: str) -> set[str]:
 
         filters = MetadataFilters(
             filters=[
@@ -35,9 +33,7 @@ class DocumentLifecycle:
             if node.ref_doc_id is not None
         }
 
-    def delete_parent_units(
-        self, parent_ids: set[str]
-    ) -> None:
+    def delete_parent_units(self, parent_ids: set[str]) -> None:
 
         for parent_id in sorted(parent_ids):
 
@@ -50,13 +46,9 @@ class DocumentLifecycle:
 
             print(f"Removed document unit: {parent_id}")
 
-    def delete_document(
-        self, logical_doc_id: str
-    ) -> None:
+    def delete_document(self, logical_doc_id: str) -> None:
 
-        parent_ids = self.get_existing_parent_ids(
-            logical_doc_id
-        )
+        parent_ids = self.get_existing_parent_ids(logical_doc_id)
 
         self.delete_parent_units(parent_ids)
 
@@ -66,13 +58,9 @@ class DocumentLifecycle:
 
     def classify_document_units(self, logical_doc_id: str, documents) -> dict[str, set[str]]:
 
-        existing_ids = self.get_existing_parent_ids(
-            logical_doc_id
-        )
+        existing_ids = self.get_existing_parent_ids(logical_doc_id)
 
-        incoming_ids = {
-            doc.id_ for doc in documents
-        }
+        incoming_ids = {doc.id_ for doc in documents}
 
         inserted = incoming_ids - existing_ids
         removed = existing_ids - incoming_ids
@@ -85,9 +73,7 @@ class DocumentLifecycle:
             if doc.id_ not in existing_ids:
                 continue
 
-            stored_hash = self.docstore.get_document_hash(
-                doc.id_
-            )
+            stored_hash = self.docstore.get_document_hash(doc.id_)
 
             if stored_hash == doc.hash:
                 unchanged.add(doc.id_)

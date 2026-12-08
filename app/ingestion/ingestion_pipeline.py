@@ -1,35 +1,44 @@
-
 import hashlib
+import logging
 from pathlib import Path
 
 from llama_index.core.node_parser import SentenceSplitter, MarkdownNodeParser
 from llama_index.core.ingestion import (
     IngestionPipeline as LlamaIngestionPipeline,
     IngestionCache,
-    DocstoreStrategy
+    DocstoreStrategy,
 )
 from llama_index.core.vector_stores import MetadataFilters, ExactMatchFilter
 
-from app.dependency import Dependencies
-from app.config import FILE_PATH, CACHE_PATH
-from app.ingestion.file_validation import FileValidation, FileValidationError
+from app.core.dependency import Dependencies
+from app.core.config import FILE_PATH, CACHE_PATH
+from app.file_handling.file_validation import FileValidation, FileValidationError
 from app.ingestion.doc_loader import DocumentLoader
 from app.ingestion.chunking import DocumentChunker
-from app.evaluation.chunking_diagnostics import chunking_diagnostics
-from app.ingestion.metadata import MetadataValidationError
-from app.ingestion.document_registry import DocumentRegistry
-from app.ingestion.document_lifecycle import DocumentLifecycle
+from app.file_handling.metadata import MetadataValidationError
+from app.database.ops.document_registry import DocumentRegistry
+from app.file_handling.document_lifecycle import DocumentLifecycle
+from app.evaluation.ingestion_diagnostics import (
+    IngestionDiagnostics,
+    setup_ingestion_logger,
+)
+
+logger = logging.getLogger("app.ingestion")
+
 
 class NoUsableContentError(Exception):
     pass
 
+
 class IngestionPipeline:
 
-    def __init__(self):
+    def __init__(self, diagnostics: IngestionDiagnostics | None = None):
+        self.diagnostics = diagnostics or IngestionDiagnostics(logger=logger)
+
         validator = FileValidation()
         self.file_path = validator.validate_file(FILE_PATH)
         self.document_id = DocumentLoader.get_document_id(self.file_path)
-        
+
         self.chunk_size = 250
         self.chunk_overlap = 50
         self.current_hash = None
@@ -40,12 +49,11 @@ class IngestionPipeline:
         self.lifecycle = DocumentLifecycle(self.vector_store, self.docstore)
 
         self.index = self.return_unchanged_index()
-
         if self.index is not None:
-            print("--- INGESTION SKIPPED---")
+            self.diagnostics.stage("Ingestion skipped")
             return
-        
-        print("--- INITIALIZING THE PIPELINE ---\n")
+
+        self.diagnostics.stage("Initializing the pipeline")
 
         self.splitter = DocumentChunker(
             sentence_splitter=SentenceSplitter(
@@ -60,87 +68,74 @@ class IngestionPipeline:
         )
 
         self.cache = self.get_cache()
-        
+
         documents = self.loader()
         self.index = self.ingest(documents)
 
-        print("--- INGESTION COMPLETED ---")
-
+        self.diagnostics.stage("Ingestion completed")
 
     # ====== STATICMETHODS ======
 
     @staticmethod
-    def get_cache():
+    def get_cache() -> IngestionCache:
         if CACHE_PATH.exists() and CACHE_PATH.stat().st_size > 0:
             return IngestionCache.from_persist_path(persist_path=str(CACHE_PATH))
         return IngestionCache()
-    
+
     @staticmethod
-    def clean_pdf(text:str) -> str:
-        print("--- CLEANING PDF ---\n")
-        # text = re.sub(r"^\s*[•*▪-]+\s*$", "", text, flags=re.MULTILINE)
-        # text = re.sub(r"\n{3,}", "\n\n", text)
+    def clean_pdf(text: str) -> str:
+        logger.debug("Cleaning PDF text")
         return text.strip()
 
     @staticmethod
-    def get_current_hash(file_path : Path):
-        print("--- CALCULATING HASH ---\n")
+    def get_current_hash(file_path: Path) -> str:
+        logger.debug("Calculating SHA-256 hash for %s", file_path)
         content = file_path.read_bytes()
         return hashlib.sha256(content).hexdigest()
 
-    #====== INGESTION PIPELINE ======
-    def get_existing_nodes(self):
+    # ====== INGESTION PIPELINE ======
+
+    def get_existing_nodes(self) -> list[str]:
         filters = MetadataFilters(
             filters=[
                 ExactMatchFilter(
                     key="logical_doc_id",
-                    value=self.document_id
+                    value=self.document_id,
                 )
             ]
         )
-
         nodes = self.vector_store.get_nodes(filters=filters)
-
         return [node.node_id for node in nodes]
 
     def return_unchanged_index(self):
-        print("--- CHECKING FOR CHANGES IN INDEX ---\n")
-
         self.current_hash = self.get_current_hash(self.file_path)
         stored_hash = DocumentRegistry.get_hash(self.document_id)
-
         existing_nodes = self.get_existing_nodes()
 
-        print(f"Current hash: {self.current_hash}")
-        print(f"Stored hash: {stored_hash}")
-        print(f"Hashes match: {self.current_hash == stored_hash}")
-        print(f"Existing vector nodes: {len(existing_nodes)}")
+        is_unchanged = bool(existing_nodes and self.current_hash == stored_hash)
 
-        if existing_nodes and self.current_hash == stored_hash:
-            print("Documents unchanged. Skipping ingestion.\n")
+        self.diagnostics.report_index_check(
+            current_hash=self.current_hash,
+            stored_hash=stored_hash,
+            existing_node_count=len(existing_nodes),
+            is_unchanged=is_unchanged,
+        )
 
+        if is_unchanged:
             return Dependencies.get_index(
                 vector_store=self.vector_store,
-                embed_model=self.embed_model
+                embed_model=self.embed_model,
             )
 
         return None
 
     def get_stale_parent_ids(self, documents) -> set[str]:
-        existing_ids = self.lifecycle.get_existing_parent_ids(
-            self.document_id
-        )
-
-        incoming_ids = {
-            doc.id_
-            for doc in documents
-        }
-
+        existing_ids = self.lifecycle.get_existing_parent_ids(self.document_id)
+        incoming_ids = {doc.id_ for doc in documents}
         return existing_ids - incoming_ids
-    
-    def loader(self):
 
-        print("--- LOADING DOCUMENT ---\n")
+    def loader(self):
+        self.diagnostics.stage("Loading document")
 
         topic = input(f"Topic for {self.file_path.name}: ")
 
@@ -151,9 +146,7 @@ class IngestionPipeline:
         skipped_units = []
 
         for i, doc in enumerate(documents, start=1):
-
             unit_number = doc.metadata.get("page_number", i)
-
             doc.id_ = f"{self.document_id}:{unit_number}"
 
             if doc.metadata["document_type"] == ".pdf":
@@ -164,123 +157,108 @@ class IngestionPipeline:
             else:
                 skipped_units.append(unit_number)
 
-        total_chars = sum(
-            len(doc.text) for doc in usable_documents
+        self.diagnostics.report_extraction(
+            file_path=self.file_path,
+            total_docs=len(documents),
+            usable_docs=usable_documents,
+            skipped_units=skipped_units,
         )
-
-        print("\n--- EXTRACTION SUMMARY ---")
-        print(f"Source: {self.file_path.name}")
-        print(f"Extracted units: {len(documents)}")
-        print(f"Usable units: {len(usable_documents)}")
-        print(f"Skipped units: {len(skipped_units)}")
-        print(f"Extracted characters: {total_chars}")
-
-        if skipped_units:
-            print(f"Skipped unit numbers: {skipped_units}")
 
         if not usable_documents:
             raise NoUsableContentError(
                 f"No usable text found in {self.file_path.name}"
             )
 
-        print("------ DOCUMENT LOADED ------\n")
-
-        # for doc in usable_documents:
-        #     print(f"\nDocument ID: {doc.id_}")
-        #     print(f"Metadata: {doc.metadata}")
-        #     print(doc.text)
-
+        self.diagnostics.stage("Document loaded")
         return usable_documents
-        
 
     def ingest(self, documents):
-        print("------ EXECUTING INGESTION PIPELINE ------\n")
+        self.diagnostics.stage("Executing ingestion pipeline")
 
         pipeline = LlamaIngestionPipeline(
             transformations=[
                 self.splitter,
-                self.embed_model
+                self.embed_model,
             ],
             vector_store=self.vector_store,
             docstore=self.docstore,
-            cache= self.cache,
-            docstore_strategy=DocstoreStrategy.UPSERTS
+            cache=self.cache,
+            docstore_strategy=DocstoreStrategy.UPSERTS,
         )
 
         changes = self.lifecycle.classify_document_units(
             self.document_id,
-            documents
+            documents,
         )
-
         stale_parent_ids = changes["removed"]
 
         nodes = pipeline.run(
             documents=documents,
-            show_progress=True
+            show_progress=self.diagnostics.is_info,
         )
         self.lifecycle.delete_parent_units(stale_parent_ids)
 
-        # chunking_diagnostics(
-        #     nodes=nodes,
-        #     strategy=(
-        #         "Format-specific chunking"
-        #         if self.splitter.structure_aware
-        #         else "SentenceSplitter"
-        #     ),
-        #     chunk_size=self.chunk_size,
-        #     sample_size=2,
-        # )
-
-        CACHE_PATH.parent.mkdir(
-            parents=True,
-            exist_ok=True
+        self.diagnostics.report_embedding_sample(nodes)
+        self.diagnostics.report_chunking(
+            nodes=nodes,
+            structure_aware=self.splitter.structure_aware,
+            chunk_size=self.chunk_size,
         )
 
+        CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
         pipeline.cache.persist(persist_path=str(CACHE_PATH))
 
         DocumentRegistry.save_hash(
             self.document_id,
-            self.current_hash
+            self.current_hash,
         )
 
-        print("\nDOCUMENT LIFECYCLE SUMMARY")
-        print("-" * 30)
-
-        for category, parent_ids in changes.items():
-            print(f"{category.capitalize()} units: {len(parent_ids)}")
-
-        print(f"Processed chunks: {len(nodes)}")
-        print("-" * 30)
+        self.diagnostics.report_lifecycle_summary(
+            changes=changes,
+            processed_chunk_count=len(nodes),
+        )
 
         return Dependencies.get_index(
             vector_store=self.vector_store,
-            embed_model=self.embed_model
+            embed_model=self.embed_model,
         )
 
-if __name__=="__main__":
+
+if __name__ == "__main__":
+    # Switch between logging.INFO (summaries), logging.DEBUG (full inspection), or logging.WARNING (quiet)
+    ingestion_logger = setup_ingestion_logger(
+        level=logging.INFO,
+        log_file=Path("logs/ingestion.log"),
+    )
+
     try:
-        ingestion = IngestionPipeline()
+        diagnostics = IngestionDiagnostics(logger=ingestion_logger)
+        ingestion = IngestionPipeline(diagnostics=diagnostics)
 
     except FileValidationError as e:
-        print(f"File validation failed [{e.code.value}]: {e.message}")
+        ingestion_logger.error(
+            "File validation failed [%s]: %s", e.code.value, e.message
+        )
         raise SystemExit(1)
-    
+
     except FileNotFoundError as e:
-        print(f"File error: {e}")
+        ingestion_logger.error("File error: %s", e)
         raise SystemExit(1)
 
     except PermissionError as e:
-        print(f"Permission error: {e}")
+        ingestion_logger.error("Permission error: %s", e)
         raise SystemExit(1)
 
     except NoUsableContentError as e:
-        print(f"Content validation failed: {e}")
+        ingestion_logger.error("Content validation failed: %s", e)
         raise SystemExit(1)
-    
+
     except MetadataValidationError as e:
-        print(f"Metadata validation failed: {e}")
+        ingestion_logger.error("Metadata validation failed: %s", e)
         raise SystemExit(1)
-    
+
     except Exception as e:
-        print(f"Ingestion failed [{type(e).__name__}]: {e}")
+        ingestion_logger.exception(
+            "Ingestion failed [%s]: %s", type(e).__name__, e
+        )
         raise SystemExit(1)

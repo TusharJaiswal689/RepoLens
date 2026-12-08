@@ -1,6 +1,6 @@
 from uuid import uuid4
 
-from app.ingestion.document_registry import DocumentRegistry
+from app.database.ops.document_registry import DocumentRegistry
 
 document_id = f"registry_test_{uuid4().hex}.txt"
 

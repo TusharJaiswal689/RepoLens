@@ -3,7 +3,6 @@ from pathlib import Path
 from llama_index.core import Document
 import pymupdf, pymupdf4llm
 
-
 from app.ingestion.parsing_errors import ParsingErrorCode, DocumentParsingError
 
 class StructuredPDFReader:

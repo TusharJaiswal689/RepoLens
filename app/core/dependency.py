@@ -14,7 +14,7 @@ from llama_index.core.vector_stores.utils import metadata_dict_to_node
 from llama_index.vector_stores.postgres import PGVectorStore
 from llama_index.storage.docstore.postgres import PostgresDocumentStore
 
-from app.config import (
+from app.core.config import (
     # CHROMA_PATH,
     EMBED_MODEL,
     GEN_MODEL,
@@ -24,7 +24,7 @@ from app.config import (
     FILE_PATH,
 )
 
-from app.config import (
+from app.core.config import (
     DB_HOST,
     DB_PORT,
     DB_NAME,

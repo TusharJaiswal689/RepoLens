@@ -6,9 +6,9 @@ from llama_index.core import get_response_synthesizer
 from llama_index.core.memory import Memory
 from llama_index.core.base.response.schema import Response
 
-from app.dependency import Dependencies
+from app.core.dependency import Dependencies
 from app.retriever.prompt_templates import QA_TEMPLATE, REWRITE_TEMPLATE, REFINE_TEMPLATE
-from app.database.database import ConversationStore
+from app.database.ops.conversation import ConversationStore
 from app.retriever.context_selector import select_recent_messages
 
 class RetrievalPipeline:

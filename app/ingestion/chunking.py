@@ -4,7 +4,7 @@ from typing import Sequence
 from llama_index.core.node_parser import MarkdownNodeParser,SentenceSplitter
 from llama_index.core.schema import BaseNode,TransformComponent
 
-from app.ingestion.metadata import MetadataNormalizer, MetadataBuilder, MetadataValidator
+from app.file_handling.metadata import MetadataNormalizer, MetadataBuilder, MetadataValidator
 
 class DocumentChunker(TransformComponent):
 
