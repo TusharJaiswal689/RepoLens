@@ -203,21 +203,26 @@ These are baseline settings, not empirically optimized parameters. Fusion combin
 ```text
 RepoLens/
 ├── app/
+│   ├── main.py
 │   ├── core/
 │   │   ├── config.py
 │   │   ├── db_config.py
 │   │   ├── dependency.py
 │   │   └── logging_config.py
-│   ├── data/
 │   ├── database/
 │   │   ├── models/
 │   │   └── ops/
-│   ├── evaluation/
-│   ├── evaluation_docs/
 │   ├── file_handling/
 │   ├── ingestion/
 │   ├── retriever/
 │   └── storage/
+├── data/
+│   ├── 01_baseline/
+│   ├── 02_modified/
+│   ├── 03_removed/
+│   └── 04_emptied/
+├── evaluation/
+├── evaluation_docs/
 ├── scripts/
 ├── test_suites/
 ├── misc/
@@ -230,6 +235,7 @@ RepoLens/
 
 | Module | Responsibility |
 |---|---|
+| `app/main.py` | Application entry point |
 | `app/core/config.py` | Database, source-path, cache and model configuration |
 | `app/core/db_config.py` | SQLAlchemy PostgreSQL engine and session factory |
 | `app/core/dependency.py` | Resource construction for PostgreSQL, Ollama, retrievers and indexes |
@@ -237,7 +243,9 @@ RepoLens/
 | `app/ingestion/` | Document loading, structure-aware chunking and ingestion orchestration |
 | `app/retriever/` | Query rewriting, hybrid retrieval, reranking, synthesis and memory |
 | `app/database/` | Conversation persistence and document-hash registry |
-| `app/evaluation/` | Chunking/ingestion diagnostics and response evaluation |
+| `evaluation/` | Chunking/ingestion diagnostics and response evaluation |
+| `evaluation_docs/` | Evaluation dataset and generated response/result JSON files |
+| `data/` | Source documents and document lifecycle test samples |
 | `test_suites/` | Maintainable pytest unit and integration tests |
 | `scripts/` | Manual terminal probes and development diagnostics |
 | `misc/` | Historical quick tests, experiments and fixture assets |

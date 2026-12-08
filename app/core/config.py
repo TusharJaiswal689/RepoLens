@@ -22,9 +22,9 @@ EMBED_DIM = 768
 # COLLECTION_NAME = "testrag_iteration_1"
 
 # storage and data paths
-# FILE_PATH = Path("app/data/90DayGym.pdf")
-# FILE_PATH = Path("app/data/control.txt")
-FILE_PATH = Path("app/data/lifecycle_test.pdf")
+FILE_PATH = Path("data/90DayGym.pdf")
+# FILE_PATH = Path("data/control.txt")
+# FILE_PATH = Path("data/lifecycle_test.pdf")
 
 # persistence file paths
 # HASH_FILE = Path("app/storage/document_hashes.json")

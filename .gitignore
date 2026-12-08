@@ -8,5 +8,4 @@ chromadb
 .vscode
 storage/
 chromadb
-misc/
-scripts/
+logs/

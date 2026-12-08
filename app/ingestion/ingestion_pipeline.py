@@ -18,7 +18,7 @@ from app.ingestion.chunking import DocumentChunker
 from app.file_handling.metadata import MetadataValidationError
 from app.database.ops.document_registry import DocumentRegistry
 from app.file_handling.document_lifecycle import DocumentLifecycle
-from app.evaluation.ingestion_diagnostics import (
+from evaluation.ingestion_diagnostics import (
     IngestionDiagnostics,
     setup_ingestion_logger,
 )
