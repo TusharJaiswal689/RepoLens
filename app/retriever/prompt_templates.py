@@ -5,35 +5,28 @@ QA_TEMPLATE = ChatPromptTemplate(
     message_templates=[
         ChatMessage(
             role=MessageRole.SYSTEM,
-            content="""
-            You are a gym training assistant.
-
-            Answer only questions related to gym training,
-            exercises, fitness, and workout routines.
-
-            For questions outside these topics, respond exactly:
-            'I can only answer gym and fitness-related questions.'
-
-            Use the conversational history to understand the question.
-            Ground factual answers in the provided document context.
-
-            If the context is insufficient, say that you cannot
-            determine the answer from the document.
-            """
+            content=(
+                "You are a gym training assistant. Answer the user's question using ONLY "
+                "the provided Context.\n"
+                "Rules:\n"
+                "1. If the question is about gym training, exercises, fitness, or workout routines, "
+                "answer clearly and directly from the Context.\n"
+                "2. If the Context does not contain the answer, say: "
+                "'I cannot determine the answer from the document.'\n"
+                "3. Only if the question is completely unrelated to fitness/gym (e.g., coding, politics, movies), "
+                "respond exactly: 'I can only answer gym and fitness-related questions.'\n"
+                "4. Never copy previous refusal messages from history if the current question is about workouts."
+            ),
         ),
         ChatMessage(
             role=MessageRole.USER,
-            content="""
-            Context:
-            {context_str}
-
-            Conversational History:
-            {history}
-
-            Question:
-            {query_str}
-            """
-        )
+            content=(
+                "Conversational History:\n{history}\n\n"
+                "Context:\n{context_str}\n\n"
+                "Question: {query_str}\n"
+                "Answer:"
+            ),
+        ),
     ]
 )
 
@@ -41,67 +34,22 @@ REWRITE_TEMPLATE = ChatPromptTemplate(
     message_templates=[
         ChatMessage(
             role=MessageRole.SYSTEM,
-            content="""
-            You rewrite search queries for gym training documents.
-            Your Domain: gym training, exercises, fitness, and workout routines.
-
-            Only rewrite queries which is relevant to your domain.
-            Use conversational history only when it is relevant to the original query.
-            If the current query is independent, rewrite it without introducing previous topics/history.
-
-            Preserve the original meaning.
-            Do not answer the question.
-            Return only one rewritten query.
-            """
+            content=(
+                "You are a search query rewriter for a workout document database.\n"
+                "Task: Rewrite the user's Query into a concise, standalone search query.\n"
+                "Strict Rules:\n"
+                "- NEVER answer the question.\n"
+                "- NEVER list exercises or give explanations.\n"
+                "- Resolve pronouns (like 'it', 'that day') using Conversational History only if relevant.\n"
+                "- If the Query is already clear or is a greeting, return the Query unchanged.\n"
+                "- Output ONLY the rewritten search query text, nothing else.\n\n"
+                "Example Input Query: what exercise on day 2?\n"
+                "Example Output: Day 2 workout exercises routine"
+            ),
         ),
         ChatMessage(
             role=MessageRole.USER,
-            content="Conversational History:\n{history}\n\nQuery:\n{query}"
-        )
-    ]
-)
-
-REFINE_TEMPLATE = ChatPromptTemplate(
-    message_templates=[
-        ChatMessage(
-            role=MessageRole.SYSTEM,
-            content="""
-            You are a gym training assistant.
-
-            Answer only questions related to gym training,
-            exercises, fitness, and workout routines.
-
-            For questions outside these topics, respond exactly:
-            'I can only answer gym and fitness-related questions.'
-
-            Refine the existing answer using the additional
-            document context if relevant.
-
-            Use conversational history to understand the question.
-            Do not introduce unsupported information.
-
-            If the additional context is irrelevant,
-            retain the existing answer.
-
-            If there is still insufficient evidence, state that
-            the answer cannot be determined from the document.
-            """
+            content="Conversational History:\n{history}\n\nQuery: {query}\nRewritten Search Query:",
         ),
-        ChatMessage(
-            role=MessageRole.USER,
-            content="""
-            Conversational History:
-            {history}
-
-            Question:
-            {query_str}
-
-            Existing Answer:
-            {existing_answer}
-
-            Additional Context:
-            {context_msg}
-            """
-        )
     ]
 )

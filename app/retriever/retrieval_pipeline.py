@@ -2,21 +2,21 @@ import asyncio
 import logging
 from time import perf_counter
 from uuid import UUID
+import json
 
 from llama_index.core import get_response_synthesizer
-from llama_index.core.base.response.schema import Response
 from llama_index.core.llms import ChatMessage, MessageRole
 from llama_index.core.memory import Memory
 from llama_index.core.schema import QueryBundle
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.dependency import Dependencies
+from app.core.db_config import AsyncSessionLocal
 from app.database.ops.conversation import ConversationStore
 from app.retriever.context_selector import select_recent_messages
 from app.retriever.prompt_templates import (
     QA_TEMPLATE,
-    REFINE_TEMPLATE,
-    REWRITE_TEMPLATE,
+    REWRITE_TEMPLATE
 )
 from evaluation.retrieval_diagnostics import RetrievalDiagnostics
 
@@ -46,7 +46,7 @@ class RetrievalPipeline:
             llm=self.gen_model,
             response_mode="compact",
             text_qa_template=QA_TEMPLATE,
-            refine_template=REFINE_TEMPLATE,
+            # refine_template=REFINE_TEMPLATE,
         )
 
     @staticmethod
@@ -80,7 +80,7 @@ class RetrievalPipeline:
         # 3. Execute query and return result
         return await self.query(user_id=user_id, query=query)
 
-    async def query(self, user_id: UUID, query: str) -> dict:
+    async def query(self, user_id: UUID, query: str):
         query = query.strip()
         if not query:
             raise ValueError("Query cannot be empty.")
@@ -90,18 +90,10 @@ class RetrievalPipeline:
         rewritten_query = await self.rewrite_query(query)
         retrieved_chunks = await self.retrieve_chunks(rewritten_query)
         reranked_chunks = await self.rerank_chunks(rewritten_query, retrieved_chunks)
-        response = await self.generate_response(user_id, query, reranked_chunks)
 
-        total_time = perf_counter() - start
-        self.diagnostics.report_query_summary(total_time)
-
-        return {
-            "query": query,
-            "rewritten_query": rewritten_query,
-            "contexts": [node.node.text for node in response.source_nodes],
-            "answer": response.response,
-            "latency": round(total_time, 2),
-        }
+        # Return the async generator instead of awaiting it
+        stream = self.generate_response(user_id, query, reranked_chunks)
+        return stream
 
     async def rewrite_query(self, query: str) -> str:
         recent_history = self.memory.get()
@@ -157,33 +149,62 @@ class RetrievalPipeline:
 
     async def generate_response(
         self, user_id: UUID, og_query: str, reranked_chunks
-    ) -> Response:
+    ):
         conversation = self.format_history(self.memory.get())
-
         start = perf_counter()
+
         if not reranked_chunks:
-            response = Response(
-                response="I cannot determine the answer from the document.",
-                source_nodes=[],
-            )
-        else:
-            response = await self.synthesizer.asynthesize(
-                query=og_query,
-                nodes=reranked_chunks,
-                history=conversation,
-            )
-        response_time = perf_counter() - start
-        answer = response.response
+            answer = "I cannot determine the answer from the document."
+            yield f"data: {json.dumps({'token': answer})}\n\n"
+            yield "data: [DONE]\n\n"
 
-        self.diagnostics.report_synthesis(response_time)
+            self.diagnostics.report_synthesis(perf_counter() - start)
 
-        await ConversationStore.save_turn(
-            db=self.db,
-            user_id=user_id,
-            user_message=og_query,
-            assistant_message=answer,
+            async with AsyncSessionLocal() as db:
+                await ConversationStore.save_turn(
+                    db=db,
+                    user_id=user_id,
+                    user_message=og_query,
+                    assistant_message=answer,
+                )
+
+            self.memory.put(ChatMessage(role=MessageRole.USER, content=og_query))
+            self.memory.put(ChatMessage(role=MessageRole.ASSISTANT, content=answer))
+            return
+
+        # Build the prompt manually
+        context = "\n\n".join(node.node.text for node in reranked_chunks)
+        messages = QA_TEMPLATE.format_messages(
+            context_str=context,
+            history=conversation or "None",
+            query_str=og_query,
         )
-        self.memory.put(ChatMessage(role=MessageRole.USER, content=og_query))
-        self.memory.put(ChatMessage(role=MessageRole.ASSISTANT, content=answer))
 
-        return response
+        # Stream tokens directly from the LLM
+        chunks: list[str] = []
+        stream = await self.gen_model.astream_chat(messages)
+        async for token in stream:
+            delta = token.delta
+            if delta:
+                chunks.append(delta)
+                yield f"data: {json.dumps({'token': delta})}\n\n"
+
+        yield "data: [DONE]\n\n"
+
+        self.diagnostics.report_synthesis(perf_counter() - start)
+        full_answer = "".join(chunks)
+
+        # Open a fresh DB session because FastAPI already closed `self.db`
+        # when StreamingResponse was returned by the router.
+        if full_answer.strip():
+            async with AsyncSessionLocal() as db:
+                await ConversationStore.save_turn(
+                    db=db,
+                    user_id=user_id,
+                    user_message=og_query,
+                    assistant_message=full_answer,
+                )
+
+        self.memory.put(ChatMessage(role=MessageRole.USER, content=og_query))
+        self.memory.put(ChatMessage(role=MessageRole.ASSISTANT, content=full_answer))
+
