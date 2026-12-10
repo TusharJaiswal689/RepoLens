@@ -143,7 +143,6 @@ class MetadataContract:
         "logical_doc_id": str,
         "source": str,
         "document_type": str,
-        "topic": str
     }
 
     OPTIONAL_FIELDS = {
@@ -210,16 +209,11 @@ class MetadataNormalizer:
 class MetadataBuilder:
 
     @staticmethod
-    def build_common_metadata(
-        path: Path,
-        document_id: str,
-        topic: str
-    ) -> dict:
+    def build_common_metadata(path: Path) -> dict:
         return {
-            "logical_doc_id": document_id,
+            "logical_doc_id": path.name,
             "source": path.name,
             "document_type": path.suffix.lower(),
-            "topic": topic
         }
 
     @staticmethod

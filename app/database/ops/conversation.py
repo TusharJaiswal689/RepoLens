@@ -1,60 +1,51 @@
-
+from uuid import UUID
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.db_config import SessionLocal
-from app.database.models.conversation_model import ConversationMessage
+from app.database.models.models import Conversation
 
 
 class ConversationStore:
+    @staticmethod
+    async def get_messages(db: AsyncSession, user_id: UUID) -> list[dict]:
+        statement = (
+            select(Conversation)
+            .where(Conversation.user_id == user_id)
+            .order_by(Conversation.created_at.asc())
+        )
+        result = await db.execute(statement)
+        messages = result.scalars().all()
+
+        return [
+            {
+                "role": message.role,
+                "content": message.content,
+                "created_at": message.created_at,
+            }
+            for message in messages
+        ]
 
     @staticmethod
-    def save_message(role: str, content: str):
-        with SessionLocal() as session:
-            message = ConversationMessage(
-                role=role,
-                content=content
-            )
+    async def save_turn(
+        db: AsyncSession,
+        user_id: UUID,
+        user_message: str,
+        assistant_message: str,
+    ) -> tuple[Conversation, Conversation]:
+        user_msg = Conversation(
+            user_id=user_id,
+            role="user",
+            content=user_message,
+        )
+        assistant_msg = Conversation(
+            user_id=user_id,
+            role="assistant",
+            content=assistant_message,
+        )
 
-            session.add(message)
-            session.commit()
-            session.refresh(message)
+        db.add_all([user_msg, assistant_msg])
+        await db.commit()
+        await db.refresh(user_msg)
+        await db.refresh(assistant_msg)
 
-            return message
-
-    @staticmethod
-    def get_messages():
-        with SessionLocal() as session:
-            statement = (
-                select(ConversationMessage)
-                .order_by(ConversationMessage.id)
-            )
-
-            messages = session.scalars(statement).all()
-
-            return [
-                {
-                    "role": message.role,
-                    "content": message.content,
-                    "created_at": message.created_at
-                }
-                for message in messages
-            ]
-
-    @staticmethod
-    def save_turn(user_message: str, assistant_message: str):
-        with SessionLocal() as session:
-            user = ConversationMessage(
-                role="user",
-                content=user_message
-            )
-
-            assistant = ConversationMessage(
-                role="assistant",
-                content=assistant_message
-            )
-
-            session.add_all([user, assistant])
-            session.commit()
-
-            return user, assistant
-
+        return user_msg, assistant_msg

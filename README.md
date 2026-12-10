@@ -211,10 +211,27 @@ RepoLens/
 │   │   └── logging_config.py
 │   ├── database/
 │   │   ├── models/
+|   │   │   ├── models.py
 │   │   └── ops/
+|   │   │   ├── conversations.py
+|   │   │   ├── document_registry.py
 │   ├── file_handling/
+|   │   │   ├── document_lifecycle.py
+|   │   │   ├── file_validation.py
+|   │   │   ├── metadata.py
+|   │   │   ├── parsing_errors.py
+|   │   │   ├── readers_registry.py
 │   ├── ingestion/
+|   │   │   ├── chunking.py
+|   │   │   ├── doc_loader.py
+|   │   │   ├── ingestion_pipeline.py
 │   ├── retriever/
+|   │   │   ├── context_selector.py
+|   │   │   ├── prompt_template.py
+|   │   │   ├── retrieval_pipeline.py
+│   |   └── schemas/
+|   │   │   ├── chat.py
+|   │   │   ├── document.py
 │   └── storage/
 ├── data/
 │   ├── 01_baseline/

@@ -1,43 +1,163 @@
+from uuid import UUID
 
-from urllib.parse import quote_plus
-import psycopg2
+from sqlalchemy.engine import URL
+from sqlalchemy.ext.asyncio import AsyncSession
+from fastapi import Depends, Request
 
 from llama_index.core import VectorStoreIndex
 from llama_index.llms.ollama import Ollama
 from llama_index.embeddings.ollama import OllamaEmbedding
 from llama_index.core.vector_stores import MetadataFilters, ExactMatchFilter
 from llama_index.core.postprocessor import SentenceTransformerRerank
-from llama_index.retrievers.bm25 import BM25Retriever
-from llama_index.core.retrievers import QueryFusionRetriever
-from llama_index.core.llms import MockLLM
-from llama_index.core.vector_stores.utils import metadata_dict_to_node
+# from llama_index.retrievers.bm25 import BM25Retriever
+# from llama_index.core.retrievers import QueryFusionRetriever
+# from llama_index.core.llms import MockLLM
+# from llama_index.core.vector_stores.utils import metadata_dict_to_node
 from llama_index.vector_stores.postgres import PGVectorStore
 from llama_index.storage.docstore.postgres import PostgresDocumentStore
 
+
+from app.core.db_config import get_db
 from app.core.config import (
-    # CHROMA_PATH,
+    DB_URL,
+    DB_SCHEMA,
+    DOCSTORE_TABLE,
+    EMBED_DIM,
     EMBED_MODEL,
     GEN_MODEL,
     RERANKER_MODEL,
     REWRITER_MODEL,
-    # COLLECTION_NAME,
-    FILE_PATH,
-)
-
-from app.core.config import (
-    DB_HOST,
-    DB_PORT,
-    DB_NAME,
-    DB_USER,
-    DB_PASSWORD,
-    DB_SCHEMA,
     VECTOR_TABLE,
-    DOCSTORE_TABLE,
-    EMBED_DIM
 )
-
 
 class Dependencies:
+    # ====== LIFESPAN SINGLETON BUILDERS (Called ONCE in main.py) ======
+    @staticmethod
+    def get_vector_store() -> PGVectorStore:
+        base_uri, async_uri = _get_db_uri_strings()
+        return PGVectorStore.from_params(
+            connection_string=base_uri,
+            async_connection_string=async_uri,
+            schema_name=DB_SCHEMA,
+            table_name=VECTOR_TABLE,
+            embed_dim=EMBED_DIM,
+        )
+
+    @staticmethod
+    def get_docstore() -> PostgresDocumentStore:
+        base_uri, _ = _get_db_uri_strings()
+        return PostgresDocumentStore.from_uri(
+            uri=base_uri,
+            schema_name=DB_SCHEMA,
+            table_name=DOCSTORE_TABLE,
+        )
+
+    @staticmethod
+    def get_embed_model() -> OllamaEmbedding:
+        return OllamaEmbedding(model_name=EMBED_MODEL)
+
+    @staticmethod
+    def get_gen_model() -> Ollama:
+        return Ollama(
+            model=GEN_MODEL,
+            request_timeout=120.0,
+            thinking=False,
+            context_window=4096,
+        )
+
+    @staticmethod
+    def get_rewriter_model() -> Ollama:
+        return Ollama(
+            model=REWRITER_MODEL,
+            request_timeout=120.0,
+            temperature=0,
+            context_window=4096,
+        )
+
+    @staticmethod
+    def get_reranker() -> SentenceTransformerRerank:
+        return SentenceTransformerRerank(
+            model=RERANKER_MODEL,
+            top_n=2,
+            device="cpu",
+            keep_retrieval_score=True,
+        )
+
+    # ====== LIGHTWEIGHT PER-REQUEST HELPERS ======
+    @staticmethod
+    def get_user_filters(user_id: UUID) -> MetadataFilters:
+        return MetadataFilters(
+            filters=[ExactMatchFilter(key="user_id", value=str(user_id))]
+        )
+
+    @staticmethod
+    def get_index(vector_store: PGVectorStore, embed_model: OllamaEmbedding) -> VectorStoreIndex:
+        return VectorStoreIndex.from_vector_store(
+            vector_store=vector_store,
+            embed_model=embed_model,
+        )
+
+    @staticmethod
+    def get_semantic_retriever(index: VectorStoreIndex, filters: MetadataFilters):
+        return index.as_retriever(similarity_top_k=5, filters=filters)
+
+
+# ====== FASTAPI FACTORY DEPENDENCIES ======
+def get_retrieval_pipeline(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    from app.retriever.retrieval_pipeline import RetrievalPipeline
+
+    return RetrievalPipeline(
+        db=db,
+        embed_model=request.app.state.embed_model,
+        gen_model=request.app.state.llm_client,
+        rewriter_model=request.app.state.rewriter_model,
+        reranker=request.app.state.reranker,
+        vector_store=request.app.state.vector_store,
+    )
+
+def get_ingestion_pipeline(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    from app.ingestion.ingestion_pipeline import IngestionPipeline
+
+    return IngestionPipeline(
+        db=db,
+        embed_model=request.app.state.embed_model,
+        vector_store=request.app.state.vector_store,
+        docstore=request.app.state.docstore,
+    )
+
+def get_document_lifecycle(request: Request):
+    from app.file_handling.document_lifecycle import DocumentLifecycle
+
+    return DocumentLifecycle(
+        vector_store=request.app.state.vector_store,
+        docstore=request.app.state.docstore,
+    )
+
+def _get_db_uri_strings() -> tuple[str, str]:
+    """Returns (sync_or_base_uri, async_uri) as plain strings."""
+    if isinstance(DB_URL, URL):
+        raw_uri = DB_URL.render_as_string(hide_password=False)
+    else:
+        raw_uri = str(DB_URL)
+
+    # Normalize to standard postgresql:// for LlamaIndex's urlparse
+    base_uri = raw_uri.replace("postgresql+asyncpg://", "postgresql://").replace(
+        "postgresql+psycopg2://", "postgresql://"
+    )
+    async_uri = base_uri.replace("postgresql://", "postgresql+asyncpg://", 1)
+    return base_uri, async_uri
+
+
+
+
+
+
 
     # ====== STORAGE ======
 
@@ -55,97 +175,27 @@ class Dependencies:
 
     #     return collection, vector_store
     
-    @staticmethod
-    def get_db_connection():
-        return psycopg2.connect(
-            host=DB_HOST,
-            port=DB_PORT,
-            dbname=DB_NAME,
-            user=DB_USER,
-            password=DB_PASSWORD
-        )
-    
-    @staticmethod
-    def get_vector_store():
-        return PGVectorStore.from_params(
-            host=DB_HOST,
-            port=str(DB_PORT),
-            database=DB_NAME,
-            user=DB_USER,
-            password=quote_plus(DB_PASSWORD),
-            schema_name=DB_SCHEMA,
-            table_name=VECTOR_TABLE,
-            embed_dim=EMBED_DIM,
-        )
+    # @staticmethod
+    # def get_db_connection():
+    #     return psycopg2.connect(
+    #         host=DB_HOST,
+    #         port=DB_PORT,
+    #         dbname=DB_NAME,
+    #         user=DB_USER,
+    #         password=DB_PASSWORD
+    #     )
+# ====== FILTERS ======
 
-    @staticmethod
-    def get_docstore():
-        return PostgresDocumentStore.from_params(
-            host=DB_HOST,
-            port=str(DB_PORT),
-            database=DB_NAME,
-            user=DB_USER,
-            password=quote_plus(DB_PASSWORD),
-            schema_name=DB_SCHEMA,
-            table_name=DOCSTORE_TABLE,
-        )
-    
-    # ====== MODELS ======
-
-    @staticmethod
-    def get_embed_model():
-        return OllamaEmbedding(
-            model_name=EMBED_MODEL
-        )
-
-    @staticmethod
-    def get_gen_model():
-        return Ollama(
-            model=GEN_MODEL,
-            request_timeout=120.0,
-            thinking=False,
-            context_window=4096
-        )
-
-    @staticmethod
-    def get_rewriter_model():
-        return Ollama(
-            model=REWRITER_MODEL,
-            request_timeout=120.0,
-            temperature=0,
-            context_window=4096
-        )
-
-    @staticmethod
-    def get_reranker():
-        return SentenceTransformerRerank(
-            model=RERANKER_MODEL,
-            top_n=2,
-            device="cpu",
-            keep_retrieval_score=True
-        )
-
-    # ====== INDEX ======
-
-    @staticmethod
-    def get_index(vector_store, embed_model):
-        return VectorStoreIndex.from_vector_store(
-            vector_store=vector_store,
-            embed_model=embed_model
-        )
-
-    # ====== FILTERS ======
-
-    @staticmethod
-    def get_filters():
-        return MetadataFilters(
-            filters=[
-                ExactMatchFilter(
-                    key="source",
-                    value=FILE_PATH.name
-                )
-            ]
-        )
+    # @staticmethod
+    # def get_filters():
+    #     return MetadataFilters(
+    #         filters=[
+    #             ExactMatchFilter(
+    #                 key="source",
+    #                 value=FILE_PATH.name
+    #             )
+    #         ]
+    #     )
 
     # ====== NODE RECONSTRUCTION ======
 
@@ -176,50 +226,43 @@ class Dependencies:
     #         )
 
     #     return nodes
-    @staticmethod
-    def get_nodes(vector_store):
-        nodes = vector_store.get_nodes(
-            filters=Dependencies.get_filters()
-        )
+    # @staticmethod
+    # def get_nodes(vector_store):
+    #     nodes = vector_store.get_nodes(
+    #         filters=Dependencies.get_filters()
+    #     )
 
-        if not nodes:
-            raise RuntimeError(
-                f"No indexed documents found for {FILE_PATH.name}. "
-                "Run ingestion_pipeline.py first."
-            )
+    #     if not nodes:
+    #         raise RuntimeError(
+    #             f"No indexed documents found. "
+    #             "Run ingestion_pipeline.py first."
+    #         )
 
-        return nodes
+    #     return nodes
+
     # ====== RETRIEVERS ======
+    # @staticmethod
+    # def get_keyword_retriever(nodes, filters):
+    #     return BM25Retriever.from_defaults(
+    #         nodes=nodes,
+    #         similarity_top_k=5,
+    #         language="english",
+    #         filters=filters
+    #     )
 
-    @staticmethod
-    def get_semantic_retriever(index, filters):
-        return index.as_retriever(
-            similarity_top_k=5,
-            filters=filters
-        )
-
-    @staticmethod
-    def get_keyword_retriever(nodes, filters):
-        return BM25Retriever.from_defaults(
-            nodes=nodes,
-            similarity_top_k=5,
-            language="english",
-            filters=filters
-        )
-
-    @staticmethod
-    def get_hybrid_retriever(
-        semantic_retriever,
-        keyword_retriever
-    ):
-        return QueryFusionRetriever(
-            retrievers=[
-                semantic_retriever,
-                keyword_retriever
-            ],
-            llm=MockLLM(),
-            similarity_top_k=5,
-            num_queries=1,
-            mode="reciprocal_rerank",
-            use_async=False
-        )
+    # @staticmethod
+    # def get_hybrid_retriever(
+    #     semantic_retriever,
+    #     keyword_retriever
+    # ):
+    #     return QueryFusionRetriever(
+    #         retrievers=[
+    #             semantic_retriever,
+    #             keyword_retriever
+    #         ],
+    #         llm=MockLLM(),
+    #         similarity_top_k=5,
+    #         num_queries=1,
+    #         mode="reciprocal_rerank",
+    #         use_async=False
+    #     )

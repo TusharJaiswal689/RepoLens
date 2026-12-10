@@ -1,5 +1,6 @@
 from pathlib import Path
 import os
+from sqlalchemy.engine import URL
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -10,6 +11,14 @@ DB_PORT = 5432
 DB_NAME = "repolens_db"
 DB_USER = "postgres"
 DB_PASSWORD = os.getenv("DB_PASSWORD")
+DB_URL = URL.create(
+    drivername="postgresql+asyncpg",
+    username=DB_USER,
+    password=DB_PASSWORD,
+    host=DB_HOST,
+    port=DB_PORT,
+    database=DB_NAME,
+)
 
 # PostgreSQL storage
 DB_SCHEMA = "public"
@@ -22,14 +31,14 @@ EMBED_DIM = 768
 # COLLECTION_NAME = "testrag_iteration_1"
 
 # storage and data paths
-FILE_PATH = Path("data/90DayGym.pdf")
+# FILE_PATH = Path("data/90DayGym.pdf")
 # FILE_PATH = Path("data/control.txt")
 # FILE_PATH = Path("data/lifecycle_test.pdf")
 
 # persistence file paths
 # HASH_FILE = Path("app/storage/document_hashes.json")
 # DOCSTORE_PATH = Path("app/storage/docstore.json")
-CACHE_PATH = Path("app/storage/ingestion_cache.json")
+# CACHE_PATH = Path("app/storage/ingestion_cache.json")
 
 # models
 EMBED_MODEL = "nomic-embed-text"

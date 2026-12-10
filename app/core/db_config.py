@@ -1,28 +1,23 @@
+from typing import Annotated, AsyncGenerator
+from fastapi import Depends
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.orm import DeclarativeBase
 
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker, DeclarativeBase
-from urllib.parse import quote_plus
+from app.core.config import DB_URL
 
-from app.core.config import (
-    DB_HOST,
-    DB_PORT,
-    DB_NAME,
-    DB_USER,
-    DB_PASSWORD
-)
+engine = create_async_engine(DB_URL, echo=False, pool_size=10, max_overflow=20)
 
-DATABASE_URL = (
-    f"postgresql+psycopg2://{DB_USER}:{quote_plus(DB_PASSWORD)}"
-    f"@{DB_HOST}:{DB_PORT}/{DB_NAME}"
-)
-
-engine = create_engine(DATABASE_URL)
-
-SessionLocal = sessionmaker(
+AsyncSessionLocal = async_sessionmaker(
     bind=engine,
-    autoflush=False,
-    autocommit=False
+    class_=AsyncSession,
+    expire_on_commit=False,
 )
 
 class Base(DeclarativeBase):
     pass
+
+async def get_db() -> AsyncGenerator[AsyncSession, None]:
+    async with AsyncSessionLocal() as db:
+        yield db
+
+db_dependency = Annotated[AsyncSession, Depends(get_db)]

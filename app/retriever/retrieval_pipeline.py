@@ -1,69 +1,73 @@
+import asyncio
 import logging
-from pathlib import Path
 from time import perf_counter
+from uuid import UUID
 
 from llama_index.core import get_response_synthesizer
 from llama_index.core.base.response.schema import Response
 from llama_index.core.llms import ChatMessage, MessageRole
 from llama_index.core.memory import Memory
 from llama_index.core.schema import QueryBundle
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.dependency import Dependencies
 from app.database.ops.conversation import ConversationStore
-from evaluation.retrieval_diagnostics import (
-    RetrievalDiagnostics,
-    setup_retrieval_logger,
-)
 from app.retriever.context_selector import select_recent_messages
 from app.retriever.prompt_templates import (
     QA_TEMPLATE,
     REFINE_TEMPLATE,
     REWRITE_TEMPLATE,
 )
+from evaluation.retrieval_diagnostics import RetrievalDiagnostics
 
 logger = logging.getLogger("app.retrieval")
 
 
 class RetrievalPipeline:
-    def __init__(self, diagnostics: RetrievalDiagnostics | None = None):
+    def __init__(
+        self,
+        db: AsyncSession,
+        embed_model,
+        gen_model,
+        rewriter_model,
+        reranker,
+        vector_store,
+        diagnostics: RetrievalDiagnostics | None = None,
+    ):
+        self.db = db
+        self.embed_model = embed_model
+        self.gen_model = gen_model
+        self.rewriter_model = rewriter_model
+        self.reranker = reranker
+        self.vector_store = vector_store
+
         self.diagnostics = diagnostics or RetrievalDiagnostics(logger=logger)
-        self.diagnostics.stage("Initializing retrieval pipeline")
-
-        # Storage and indexed nodes
-        vector_store = Dependencies.get_vector_store()
-        nodes = Dependencies.get_nodes(vector_store)
-
-        # Models
-        embed_model = Dependencies.get_embed_model()
-        gen_model = Dependencies.get_gen_model()
-        self.rewriter_model = Dependencies.get_rewriter_model()
-        self.reranker = Dependencies.get_reranker()
-
-        # Index and filters
-        index = Dependencies.get_index(vector_store, embed_model)
-        filters = Dependencies.get_filters()
-
-        # Retrievers
-        semantic_retriever = Dependencies.get_semantic_retriever(index, filters)
-        keyword_retriever = Dependencies.get_keyword_retriever(nodes, filters)
-        self.hybrid_retriever = Dependencies.get_hybrid_retriever(
-            semantic_retriever,
-            keyword_retriever,
+        self.synthesizer = get_response_synthesizer(
+            llm=self.gen_model,
+            response_mode="compact",
+            text_qa_template=QA_TEMPLATE,
+            refine_template=REFINE_TEMPLATE,
         )
 
-        # Conversation history and memory
-        persisted_messages = ConversationStore.get_messages()
+    @staticmethod
+    def format_history(history: list[ChatMessage]) -> str:
+        return "\n\n".join(f"{msg.role.value}: {msg.content}" for msg in history)
+
+    async def run(self, user_id: UUID, query: str) -> dict:
+        # 1. Build user-isolated retriever
+        filters = Dependencies.get_user_filters(user_id)
+        index = Dependencies.get_index(self.vector_store, self.embed_model)
+        self.semantic_retriever = Dependencies.get_semantic_retriever(index, filters)
+
+        # 2. Load user's conversation history from async DB session
+        persisted_messages = await ConversationStore.get_messages(self.db, user_id)
         role_map = {
             "user": MessageRole.USER,
             "assistant": MessageRole.ASSISTANT,
         }
-
         chat_history = [
-            ChatMessage(
-                role=role_map[message["role"]],
-                content=message["content"],
-            )
-            for message in persisted_messages
+            ChatMessage(role=role_map[msg["role"]], content=msg["content"])
+            for msg in persisted_messages
         ]
         chat_history = select_recent_messages(chat_history, 1000)
 
@@ -73,38 +77,20 @@ class RetrievalPipeline:
         )
         self.diagnostics.report_memory_loaded(len(chat_history))
 
-        # Response synthesizer
-        self.synthesizer = get_response_synthesizer(
-            llm=gen_model,
-            response_mode="compact",
-            text_qa_template=QA_TEMPLATE,
-            refine_template=REFINE_TEMPLATE,
-        )
+        # 3. Execute query and return result
+        return await self.query(user_id=user_id, query=query)
 
-        self.diagnostics.stage("Retrieval pipeline initialized")
-
-    # ====== HELPER FUNCTIONS ======
-
-    @staticmethod
-    def format_history(history: list[ChatMessage]) -> str:
-        return "\n\n".join(
-            f"{msg.role.value}: {msg.content}"
-            for msg in history
-        )
-
-    # ====== RETRIEVAL PIPELINE ======
-
-    def query(self, query: str) -> dict:
+    async def query(self, user_id: UUID, query: str) -> dict:
         query = query.strip()
         if not query:
             raise ValueError("Query cannot be empty.")
 
         start = perf_counter()
 
-        rewritten_query = self.rewrite_query(query)
-        retrieved_chunks = self.retrieve_chunks(rewritten_query)
-        reranked_chunks = self.rerank_chunks(rewritten_query, retrieved_chunks)
-        response = self.generate_response(query, reranked_chunks)
+        rewritten_query = await self.rewrite_query(query)
+        retrieved_chunks = await self.retrieve_chunks(rewritten_query)
+        reranked_chunks = await self.rerank_chunks(rewritten_query, retrieved_chunks)
+        response = await self.generate_response(user_id, query, reranked_chunks)
 
         total_time = perf_counter() - start
         self.diagnostics.report_query_summary(total_time)
@@ -117,22 +103,17 @@ class RetrievalPipeline:
             "latency": round(total_time, 2),
         }
 
-    def rewrite_query(self, query: str) -> str:
+    async def rewrite_query(self, query: str) -> str:
         recent_history = self.memory.get()
         conversation = self.format_history(recent_history)
-
-        prompt = REWRITE_TEMPLATE.format_messages(
-            query=query,
-            history=conversation,
-        )
+        prompt = REWRITE_TEMPLATE.format_messages(query=query, history=conversation)
 
         start = perf_counter()
-        response = self.rewriter_model.chat(prompt)
+        response = await self.rewriter_model.achat(prompt)
         rewriting_time = perf_counter() - start
 
         rewritten_query = (response.message.content or "").strip()
         fell_back = not bool(rewritten_query)
-
         if fell_back:
             rewritten_query = query
 
@@ -144,10 +125,9 @@ class RetrievalPipeline:
         )
         return rewritten_query
 
-    def retrieve_chunks(self, rewritten_query: str):
-        logger.debug("Retrieving chunks for query: %s", rewritten_query)
+    async def retrieve_chunks(self, rewritten_query: str):
         start = perf_counter()
-        retrieved_chunks = self.hybrid_retriever.retrieve(rewritten_query)
+        retrieved_chunks = await self.semantic_retriever.aretrieve(rewritten_query)
         retrieval_time = perf_counter() - start
 
         self.diagnostics.report_retrieval(
@@ -156,13 +136,14 @@ class RetrievalPipeline:
         )
         return retrieved_chunks
 
-    def rerank_chunks(self, rewritten_query: str, retrieved_chunks):
+    async def rerank_chunks(self, rewritten_query: str, retrieved_chunks):
         if not retrieved_chunks:
             return []
 
-        logger.debug("Reranking %d chunks...", len(retrieved_chunks))
         start = perf_counter()
-        reranked_chunks = self.reranker.postprocess_nodes(
+        # SentenceTransformerRerank is CPU-bound sync; offload to threadpool so event loop stays responsive
+        reranked_chunks = await asyncio.to_thread(
+            self.reranker.postprocess_nodes,
             retrieved_chunks,
             query_bundle=QueryBundle(query_str=rewritten_query),
         )
@@ -174,7 +155,9 @@ class RetrievalPipeline:
         )
         return reranked_chunks
 
-    def generate_response(self, og_query: str, reranked_chunks) -> Response:
+    async def generate_response(
+        self, user_id: UUID, og_query: str, reranked_chunks
+    ) -> Response:
         conversation = self.format_history(self.memory.get())
 
         start = perf_counter()
@@ -184,7 +167,7 @@ class RetrievalPipeline:
                 source_nodes=[],
             )
         else:
-            response = self.synthesizer.synthesize(
+            response = await self.synthesizer.asynthesize(
                 query=og_query,
                 nodes=reranked_chunks,
                 history=conversation,
@@ -194,52 +177,13 @@ class RetrievalPipeline:
 
         self.diagnostics.report_synthesis(response_time)
 
-        ConversationStore.save_turn(
+        await ConversationStore.save_turn(
+            db=self.db,
+            user_id=user_id,
             user_message=og_query,
             assistant_message=answer,
         )
-
-        self.memory.put(
-            ChatMessage(role=MessageRole.USER, content=og_query)
-        )
-        self.memory.put(
-            ChatMessage(role=MessageRole.ASSISTANT, content=answer)
-        )
+        self.memory.put(ChatMessage(role=MessageRole.USER, content=og_query))
+        self.memory.put(ChatMessage(role=MessageRole.ASSISTANT, content=answer))
 
         return response
-
-
-if __name__ == "__main__":
-    # Keep terminal clean (INFO) while saving full chunk rankings & scores to logs/retrieval.log (DEBUG)
-    retrieval_logger = setup_retrieval_logger(
-        level=logging.DEBUG,
-        console_level=logging.INFO,
-        file_level=logging.DEBUG,
-        log_file=Path("logs/retrieval.log"),
-    )
-
-    try:
-        diagnostics = RetrievalDiagnostics(logger=retrieval_logger)
-        pipeline = RetrievalPipeline(diagnostics=diagnostics)
-    except Exception as e:
-        retrieval_logger.exception(
-            "Initialization failed [%s]: %s", type(e).__name__, e
-        )
-        raise SystemExit(1)
-
-    while True:
-        query = input("You: ").strip()
-
-        if query.lower() == "exit":
-            break
-
-        if not query:
-            continue
-
-        try:
-            result = pipeline.query(query)
-            print(f"\nAssistant: {result['answer']}\n")
-        except Exception as e:
-            retrieval_logger.exception(
-                "Query failed [%s]: %s", type(e).__name__, e
-            )

@@ -7,26 +7,24 @@ from app.file_handling.parsing_errors import ParsingErrorCode, DocumentParsingEr
 
 class StructuredPDFReader:
 
-    def load_data(self, file: Path) -> list[Document]:
+    def load_data(self, pdf_bytes: bytes, filename: str) -> list[Document]:
 
         try:
-            with pymupdf.open(str(file)) as pdf:
-
+            with pymupdf.open(stream=pdf_bytes, filetype="pdf") as pdf:
                 if pdf.needs_pass:
                     raise DocumentParsingError(
                         ParsingErrorCode.ENCRYPTED_DOCUMENT,
-                        f"Document requires decryption: {file.name}"
+                        f"Document requires decryption: {filename}"
                     )
 
                 pages = pymupdf4llm.to_markdown(
                     pdf,
                     page_chunks=True
                 )
-
         except pymupdf.FileDataError as e:
             raise DocumentParsingError(
                 ParsingErrorCode.CORRUPT_DOCUMENT,
-                f"Unable to parse PDF: {file.name}"
+                f"Unable to parse PDF: {filename}"
             ) from e
 
         return [
