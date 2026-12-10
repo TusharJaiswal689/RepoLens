@@ -42,207 +42,241 @@ flowchart TD
     G --> H[Source references and onboarding guidance]
 ```
 
-*Conceptual target architecture; repository parsing, relationship extraction and source-linked answers are future capabilities. The initial repository-aware MVP will focus on Python repositories.*
+*Conceptual target architecture; repository parsing, relationship extraction and source-linked answers are future capabilities.*
 
-## Current implementation — Iteration 1
+## Current implementation
 
-The current iteration establishes the reusable RAG foundation behind RepoLens. It can load PDF, TXT and Markdown files, validate and chunk their content, store vectors and document units in PostgreSQL, and answer questions through a local CLI.
+The current project is a FastAPI document RAG service backed by PostgreSQL. It accepts PDF, TXT and Markdown uploads, stores each document and its chunks in user-isolated indexes, and generates context-grounded answers through Ollama.
 
-The active demonstration file is `app/data/lifecycle_test.pdf`, selected by `FILE_PATH` in `app/core/config.py`. The application is still a local CLI rather than a repository onboarding tool or web application.
+The implementation currently provides:
 
-### Implemented features
-
-- PDF, TXT and Markdown loading through a reader registry.
-- File validation for existence, regular-file type, readability, size, extension and content.
-- Structure-aware chunking for PDF and Markdown documents.
-- Metadata construction, normalization and relationship validation.
-- Sentence-based chunking and local Ollama embeddings.
-- PostgreSQL/PGVector storage for embeddings.
-- PostgreSQL document-store persistence.
-- SQLAlchemy persistence for conversation turns.
-- SHA-256 document hashing and unchanged-document detection.
-- Document lifecycle classification for inserted, modified, unchanged and removed units.
-- LlamaIndex ingestion caching and upsert processing.
-- Dense semantic retrieval and BM25 sparse retrieval.
-- Reciprocal Rank Fusion for hybrid retrieval.
+- FastAPI application startup with SQLAlchemy table creation.
+- User creation and deletion.
+- PDF, TXT and Markdown document upload, listing, lookup and deletion.
+- Per-user and per-document metadata isolation.
+- File validation for size, extension, regular-file type, readability, magic bytes and UTF-8 content.
+- PDF structure-aware parsing with page metadata.
+- Markdown structure-aware chunking.
+- Sentence-based fallback chunking.
+- Metadata normalization and validation.
+- SHA-256 document hashes and unchanged-document reuse.
+- Inserted, modified, unchanged and removed parent-unit classification.
+- LlamaIndex ingestion with PGVector and PostgreSQL document storage.
+- Semantic retrieval scoped to the authenticated/user identifier.
 - Cross-encoder reranking.
-- Conversational query rewriting and session memory.
-- Context-grounded response generation with custom QA and refinement prompts.
-- Offline response collection and LLM-based evaluation.
-- Explicit dependency construction and focused error handling.
-- Maintainable pytest coverage under `test_suites/`.
-- Manual terminal investigation scripts under `scripts/`.
+- Conversational query rewriting and bounded conversation memory.
+- PostgreSQL conversation persistence.
+- Grounded answer synthesis with compact response mode.
+- pytest unit and integration coverage.
+- Manual diagnostics and framework probes under `scripts/`.
+
+Repository-aware source-code ingestion is not implemented yet.
 
 ## Current architecture
 
 ```mermaid
 flowchart TD
-    C[Configuration] --> D[Dependency factory]
-    D --> I[Ingestion pipeline]
-    D --> R[Retrieval pipeline]
-    P[PDF / TXT / Markdown] --> V[File and reader validation]
-    V --> I
-    I --> PG[(PostgreSQL PGVector)]
-    I --> DS[(PostgreSQL document store)]
-    I --> REG[(Document hash registry)]
-    I --> CACHE[(Ingestion cache)]
-    PG --> R
-    U[User query] --> R
-    R --> A[Generated answer]
-    R <--> M[Session memory]
-    M <--> DB[(Conversation SQL table)]
-    E[Evaluation dataset] --> R
-    R --> J[Evaluation results]
+    Client --> API[FastAPI API]
+    API --> U[User service]
+    API --> D[Document service]
+    API --> C[Chat service]
+
+    U --> SQL[(PostgreSQL SQL tables)]
+    D --> IV[File validation and parsing]
+    IV --> ING[Chunking and embedding]
+    ING --> PG[(PGVector embeddings)]
+    ING --> DS[(PostgreSQL document store)]
+    ING --> SQL
+
+    C --> MEM[Postgres conversation history]
+    C --> RW[Ollama query rewriting]
+    RW --> RET[User-filtered semantic retrieval]
+    RET --> RR[Cross-encoder reranking]
+    RR --> GEN[Ollama compact response synthesis]
+    GEN --> MEM
+    PG --> RET
 ```
+
+### User, document and chat flow
+
+`POST /users` creates a user and `DELETE /users/{user_id}` removes that user and its conversation/document records. The document and chat routers accept `user_id` as a query parameter.
+
+| Endpoint | Purpose |
+|---|---|
+| `POST /users` | Create a user |
+| `DELETE /users/{user_id}` | Delete a user and owned records |
+| `GET /documents?user_id={uuid}` | List documents for a user |
+| `GET /documents/{doc_id}?user_id={uuid}` | Get document details |
+| `POST /documents?user_id={uuid}` | Upload and ingest a PDF, TXT or Markdown file |
+| `DELETE /documents/{doc_id}?user_id={uuid}` | Delete a document and its indexed units |
+| `POST /chat?user_id={uuid}` | Rewrite, retrieve, rerank and generate a response |
+
+Uploaded files are streamed through a temporary file and deleted after processing.
 
 ### Ingestion pipeline
 
 ```mermaid
 flowchart TD
-    A[Validate source file] --> B[Calculate SHA-256 hash]
-    B --> C{Unchanged hash and existing nodes?}
-    C -->|Yes| D[Reuse vector index]
-    C -->|No| E[Load document units]
-    E --> F[Clean text and assign metadata]
-    F --> G[Structure-aware or sentence chunking]
-    G --> H[Validate chunk metadata]
-    H --> I[Generate embeddings]
-    I --> J[Upsert PGVector nodes]
-    J --> K[Upsert PostgreSQL document store]
-    K --> L[Persist ingestion cache]
-    L --> M[Save document hash]
-    M --> N[Return vector index]
+    A[Upload file] --> B[Stream to temporary file]
+    B --> C[Validate name, size, extension and content]
+    C --> D[Calculate SHA-256 hash]
+    D --> E{Existing document and nodes unchanged?}
+    E -->|Yes| F[Reuse existing index]
+    E -->|No| G[Load PDF or text]
+    G --> H[Build common and page metadata]
+    H --> I[Chunk PDF/Markdown structurally or split text]
+    I --> J[Classify inserted, modified, unchanged and removed units]
+    J --> K[Generate Ollama embeddings]
+    K --> L[Upsert PGVector nodes and document-store units]
+    L --> M[Remove stale parent units]
+    M --> N[Persist document registry record]
 ```
 
-PDF documents are loaded page by page. TXT and Markdown documents are loaded as one text document. PDF pages receive stable identifiers based on the source filename and page number.
+PDF files are parsed page by page through PyMuPDF/PyMuPDF4LLM. TXT and Markdown files are read as UTF-8 text. Parent units receive IDs from the logical document UUID and page/unit number.
 
-Common metadata includes:
+Metadata includes:
 
 - `logical_doc_id`
+- `user_id`
 - `source`
 - `document_type`
 - `topic`
+- `page_number` for PDF units
+- normalized `section` and `header_path` values where available
 
-PDF units also include `page_number`. PDF and Markdown chunks may include normalized `section` and `header_path` metadata.
-
-The document lifecycle identifies existing parent units and compares them with incoming document units. It distinguishes inserted, modified, unchanged and removed units. Stale removed units are deleted after ingestion, and the document registry stores the latest source hash.
+The document registry identifies an existing document by user and filename. A matching SHA-256 hash plus existing vector nodes skips re-ingestion.
 
 ### Retrieval and generation pipeline
 
 ```mermaid
 flowchart TD
-    Q[User query] --> W[Query rewriting]
-    M[Conversation memory] --> W
-    W --> D[Dense retrieval]
-    W --> B[BM25 retrieval]
-    D --> F[Reciprocal Rank Fusion]
-    B --> F
-    F --> R[Cross-encoder reranking]
-    R --> C{Context available?}
-    C -->|Yes| G[Response synthesizer]
+    Q[User query] --> W[Load user conversation history]
+    W --> R[Rewrite query with Ollama]
+    R --> S[Semantic retrieval]
+    S --> F[Filter by user_id]
+    F --> K[Cross-encoder reranking]
+    K --> C{Context available?}
+    C -->|Yes| G[Compact response synthesis]
     C -->|No| N[Insufficient-context response]
-    Q --> G
-    M --> G
     G --> A[Answer]
     N --> A
-    A --> M
-    A --> DB[(Conversation SQL table)]
+    A --> M[Save user and assistant turns]
 ```
 
-The rewritten query is used for retrieval, while the original query, conversational history and reranked context are supplied to the response synthesizer. The application uses compact response mode with custom QA and refinement templates.
+The original query is used for final synthesis and persistence. The rewritten query is used for retrieval. Conversation history is restored from PostgreSQL on each request and bounded to a token-based memory window.
 
 ## Technology stack
 
 | Component | Technology |
 |---|---|
-| Language | Python |
+| API | FastAPI |
+| Language | Python 3.10+ |
 | RAG framework | LlamaIndex |
-| PDF loading | PyMuPDF / PyMuPDF4LLM |
-| TXT and Markdown loading | Built-in UTF-8 reader |
+| PDF parsing | PyMuPDF and PyMuPDF4LLM |
+| Text readers | UTF-8 TXT and Markdown reader |
 | Chunking | `DocumentChunker`, `MarkdownNodeParser`, `SentenceSplitter` |
-| Embeddings | Ollama — `nomic-embed-text` |
-| Generation and rewriting | Ollama — `qwen2.5:3b` |
-| Vector database | PostgreSQL with PGVector |
-| Document storage | PostgreSQL document store |
-| Conversation persistence | SQLAlchemy and PostgreSQL |
-| Sparse retrieval | BM25Retriever |
-| Hybrid retrieval | QueryFusionRetriever (RRF) |
+| Embeddings | Ollama `nomic-embed-text` |
+| Generation | Ollama `qwen2.5:3b` |
+| Query rewriting | Ollama `qwen2.5:3b` |
 | Reranking | `cross-encoder/ms-marco-MiniLM-L-6-v2` |
-| Response generation | LlamaIndex ResponseSynthesizer |
-| Conversation memory | LlamaIndex Memory |
-| Evaluation | LlamaIndex evaluators |
-| Automated tests | pytest |
+| Vector storage | PostgreSQL with PGVector |
+| Document storage | PostgreSQL document store |
+| Conversation storage | SQLAlchemy 2.x with async PostgreSQL |
+| Configuration | `python-dotenv` |
+| Automated tests | pytest and pytest-asyncio |
 
-## Current configuration
+## Configuration
 
-| Parameter | Value |
+PostgreSQL and model settings are centralized in `app/core/config.py`.
+
+| Parameter | Default |
 |---|---|
-| Chunk size | 250 tokens |
-| Chunk overlap | 50 tokens |
-| Dense retrieval top-k | 5 |
-| BM25 retrieval top-k | 5 |
-| Fusion top-k | 5 |
-| Fusion query count | 1 |
-| Reranker top-n | 2 |
-| Memory token limit | 1000 |
-| LLM context window | 4096 |
-| LLM request timeout | 120 seconds |
-| Maximum source-file size | 50 MB |
 | PostgreSQL host | `localhost` |
 | PostgreSQL port | `5432` |
 | PostgreSQL database | `repolens_db` |
+| PostgreSQL user | `postgres` |
 | PostgreSQL schema | `public` |
 | Vector table | `embeddings` |
 | Document-store table | `docstore` |
-| Embedding dimension | 768 |
+| Embedding dimension | `768` |
+| Embedding model | `nomic-embed-text` |
+| Generation model | `qwen2.5:3b` |
+| Rewriter model | `qwen2.5:3b` |
+| Reranker model | `cross-encoder/ms-marco-MiniLM-L-6-v2` |
+| Chunk size | `250` tokens |
+| Chunk overlap | `50` tokens |
+| Semantic retrieval top-k | `5` |
+| Reranker top-n | `2` |
+| Conversation token limit | `1000` |
+| LLM context window | `4096` |
+| LLM request timeout | `120` seconds |
+| Maximum upload size | `50 MB` |
 
-These are baseline settings, not empirically optimized parameters. Fusion combines retrieval results without generating additional query variants.
+Set `DB_PASSWORD` in a repository-root `.env` file.
+
+```dotenv
+DB_PASSWORD=your_postgresql_password
+```
 
 ## Project structure
 
 ```text
 RepoLens/
 ├── app/
-│   ├── main.py
+│   ├── main.py                  # FastAPI application and lifespan
 │   ├── core/
-│   │   ├── config.py
-│   │   ├── db_config.py
-│   │   ├── dependency.py
+│   │   ├── config.py            # Database, model and file limits
+│   │   ├── db_config.py         # Async SQLAlchemy engine and sessions
+│   │   ├── dependency.py        # Shared resource construction
 │   │   └── logging_config.py
 │   ├── database/
-│   │   ├── models/
-|   │   │   ├── models.py
+│   │   ├── models/models.py     # User, document and conversation models
 │   │   └── ops/
-|   │   │   ├── conversations.py
-|   │   │   ├── document_registry.py
+│   │       ├── conversation.py
+│   │       └── document_registry.py
 │   ├── file_handling/
-|   │   │   ├── document_lifecycle.py
-|   │   │   ├── file_validation.py
-|   │   │   ├── metadata.py
-|   │   │   ├── parsing_errors.py
-|   │   │   ├── readers_registry.py
+│   │   ├── document_lifecycle.py
+│   │   ├── file_validation.py
+│   │   ├── metadata.py
+│   │   ├── parsing_errors.py
+│   │   └── readers_registry.py
 │   ├── ingestion/
-|   │   │   ├── chunking.py
-|   │   │   ├── doc_loader.py
-|   │   │   ├── ingestion_pipeline.py
+│   │   ├── chunking.py
+│   │   ├── doc_loader.py
+│   │   └── ingestion_pipeline.py
 │   ├── retriever/
-|   │   │   ├── context_selector.py
-|   │   │   ├── prompt_template.py
-|   │   │   ├── retrieval_pipeline.py
-│   |   └── schemas/
-|   │   │   ├── chat.py
-|   │   │   ├── document.py
-│   └── storage/
+│   │   ├── context_selector.py
+│   │   ├── prompt_templates.py
+│   │   └── retrieval_pipeline.py
+│   ├── routers/
+│   │   ├── chat.py
+│   │   ├── documents.py
+│   │   └── users.py
+│   └── schemas/
+│       ├── chat.py
+│       ├── document.py
+│       └── user.py
 ├── data/
-│   ├── 01_baseline/
-│   ├── 02_modified/
-│   ├── 03_removed/
-│   └── 04_emptied/
+│   ├── 90DayGym.pdf
+│   ├── OOPs_revision.pdf
+│   ├── phase_2_2_test.pdf
+│   ├── test.md
+│   ├── test.txt
+│   └── lifecycle versions/
 ├── evaluation/
+│   ├── chunking_diagnostics.py
+│   ├── evaluate_generation.py
+│   ├── fetch_generation.py
+│   ├── ingestion_diagnostics.py
+│   └── retrieval_diagnostics.py
 ├── evaluation_docs/
+│   ├── evaluated_results.json
+│   ├── evaluation_dataset.json
+│   └── response_results.json
+├── logs/
+├── misc/
 ├── scripts/
 ├── test_suites/
-├── misc/
 ├── pytest.ini
 ├── requirements.txt
 └── README.md
@@ -252,32 +286,29 @@ RepoLens/
 
 | Module | Responsibility |
 |---|---|
-| `app/main.py` | Application entry point |
-| `app/core/config.py` | Database, source-path, cache and model configuration |
-| `app/core/db_config.py` | SQLAlchemy PostgreSQL engine and session factory |
-| `app/core/dependency.py` | Resource construction for PostgreSQL, Ollama, retrievers and indexes |
-| `app/file_handling/` | File validation, reader selection, parsing errors, metadata and lifecycle operations |
-| `app/ingestion/` | Document loading, structure-aware chunking and ingestion orchestration |
-| `app/retriever/` | Query rewriting, hybrid retrieval, reranking, synthesis and memory |
-| `app/database/` | Conversation persistence and document-hash registry |
-| `evaluation/` | Chunking/ingestion diagnostics and response evaluation |
-| `evaluation_docs/` | Evaluation dataset and generated response/result JSON files |
-| `data/` | Source documents and document lifecycle test samples |
-| `test_suites/` | Maintainable pytest unit and integration tests |
-| `scripts/` | Manual terminal probes and development diagnostics |
-| `misc/` | Historical quick tests, experiments and fixture assets |
-
-The dependency factory avoids application resource initialization at import time. Pipelines explicitly construct the storage, models and indexes that they require.
+| `app/main.py` | Creates the FastAPI app, initializes resources and creates SQLAlchemy tables. |
+| `app/core/` | Database configuration, application dependencies and logging. |
+| `app/database/` | SQLAlchemy models and conversation/document registry operations. |
+| `app/file_handling/` | Upload validation, reader selection, parsing errors, metadata and lifecycle handling. |
+| `app/ingestion/` | Document loading, chunking, embedding and ingestion orchestration. |
+| `app/retriever/` | Conversation-aware query rewriting, retrieval, reranking and synthesis. |
+| `app/routers/` | HTTP endpoints for users, documents and chat. |
+| `app/schemas/` | Pydantic request and response models. |
+| `evaluation/` | Retrieval diagnostics and generation/evaluation helpers. |
+| `evaluation_docs/` | Evaluation datasets and generated JSON results. |
+| `test_suites/` | Deterministic unit tests and external-service integration tests. |
+| `scripts/` | Manual probes for parsers, storage, retrieval and framework behavior. |
+| `misc/` | Historical experiments and fixture files. |
 
 ## Getting started
 
 ### Prerequisites
 
 - Python 3.10 or newer.
-- PostgreSQL available at `localhost:5432`.
-- Ollama installed and running locally: https://ollama.com/download
-- Internet access for the initial model and reranker downloads.
-- A `.env` file containing `DB_PASSWORD` for PostgreSQL.
+- PostgreSQL with async and PGVector support available.
+- Ollama installed and running locally.
+- Internet access for the initial reranker download.
+- A PostgreSQL database named `repolens_db` (or an equivalent database configured in `app/core/config.py`).
 
 ### 1. Create a virtual environment
 
@@ -288,189 +319,150 @@ python -m venv venv
 
 ### 2. Install dependencies
 
-```bash
-pip install -r requirements.txt
+```powershell
+python -m pip install -r requirements.txt
+python -m pip install fastapi uvicorn asyncpg
 ```
+
+`fastapi`, `uvicorn` and `asyncpg` are needed by the API and async database layer; the active requirements file currently focuses on RAG, database and testing packages.
 
 ### 3. Download Ollama models
 
-```bash
+```powershell
 ollama pull nomic-embed-text
 ollama pull qwen2.5:3b
 ```
 
-Ensure the Ollama service is running. The reranker is loaded through Sentence Transformers and may require an initial Hugging Face model download.
+Keep Ollama running while using the API. The reranker model is downloaded by Sentence Transformers on first use.
 
 ### 4. Configure PostgreSQL
 
-Set `DB_PASSWORD` in `.env`. The default database configuration is:
+Create the configured database and set the password:
 
-```text
-host=localhost
-port=5432
-database=repolens_db
-user=postgres
-schema=public
-vector table=embeddings
-document store table=docstore
+```dotenv
+DB_PASSWORD=your_postgresql_password
 ```
 
-PostgreSQL vector and document tables must be available to LlamaIndex at runtime. The conversation table uses the SQLAlchemy model in `app/database/models/conversation_model.py`.
+Then start the API:
 
-### 5. Configure the source document
-
-Place or update the demonstration file and set `FILE_PATH` in `app/core/config.py`.
-
-```python
-FILE_PATH = Path("app/data/lifecycle_test.pdf")
+```powershell
+python -m uvicorn app.main:app --reload
 ```
 
-### 6. Run ingestion
+Interactive API documentation is available at:
 
-```bash
-python app/ingestion/ingestion_pipeline.py
+- Swagger UI: `http://127.0.0.1:8000/docs`
+- ReDoc: `http://127.0.0.1:8000/redoc`
+
+### 5. Create a user
+
+```powershell
+$body = '{"username":"demo"}'
+Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8000/users" -ContentType "application/json" -Body $body
 ```
 
-Enter a document topic when prompted. The pipeline validates the source, calculates its hash, loads it, chunks it, generates embeddings and updates PostgreSQL storage.
+Save the returned `user_id`.
 
-Subsequent runs reuse the existing index when the source hash is unchanged and existing nodes remain in the vector store.
+### 6. Upload a document
 
-### 7. Start the chatbot
-
-```bash
-python app/retriever/retrieval_pipeline.py
+```powershell
+$userId = "replace-with-user-id"
+$file = "C:\path\to\document.pdf"
+Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8000/documents?user_id=$userId" -Form @{ file = Get-Item $file }
 ```
 
-Example queries:
+Supported extensions are `.pdf`, `.txt` and `.md`.
 
-```text
-You: Tell me about Day 1.
-You: How many sets of the first exercise should I do?
-You: What exercises are included on Day 7?
-You: exit
+### 7. Ask a question
+
+```powershell
+$body = '{"query":"What topics are covered in this document?"}'
+Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8000/chat?user_id=$userId" -ContentType "application/json" -Body $body
 ```
 
-User and assistant turns are stored in PostgreSQL. The retrieval pipeline loads recent conversation history into LlamaIndex memory at startup.
+The response includes the original query, rewritten query, retrieved contexts, generated answer and latency.
 
-## Evaluation
+## Testing
 
-The evaluation workflow is currently split across two scripts:
+Run tests that do not require PostgreSQL or Ollama:
 
-1. Load query/reference pairs from `app/evaluation_docs/evaluation_dataset.json`.
-2. Reset conversational memory before each sample.
-3. Execute the retrieval pipeline and capture the query, rewritten query, contexts, answer and latency.
-4. Save response collection output from `fetch_generation.py`.
-5. Run `evaluate_generation.py` to calculate LLM-based metrics.
-
-Example dataset format:
-
-```json
-[
-  {
-    "query": "What exercises are included on Day 1?",
-    "reference": "A reference answer based on the source document."
-  }
-]
-```
-
-Run the scripts from the repository root:
-
-```bash
-python app/evaluation/fetch_generation.py
-python app/evaluation/evaluate_generation.py
-```
-
-The response collection script currently writes `app/evaluation_docs/response_results.json`, while the generation evaluator reads `app/evaluation_docs/evaluation_results.json`. The evaluation file names should be aligned before treating evaluation output as a maintained automated workflow.
-
-| Metric | Purpose |
-|---|---|
-| Faithfulness | Assess whether the answer is supported by retrieved context |
-| Relevancy | Assess the relevance of the answer and context to the query |
-| Answer relevancy | Assess how directly the answer addresses the query |
-| Correctness | Compare the answer against a reference answer |
-| Latency | Measure end-to-end query execution time |
-
-Evaluation output is intended for investigation and baseline comparison, not as a validated production accuracy measure.
-
-## Verification
-
-Run deterministic pytest coverage:
-
-```bash
+```powershell
 python -m pytest test_suites -m "not integration" -q
 ```
 
-Run the full suite when PostgreSQL and Ollama are available:
+Run the complete suite with external services available:
 
-```bash
+```powershell
 python -m pytest test_suites -q
 ```
 
-The suite covers:
+Integration tests cover PostgreSQL vector storage and retrieval; the rest cover chunking, metadata, file validation, lifecycle behavior, registries, conversation storage, memory and reader behavior.
 
-- Reader selection and reader instance behavior.
-- File validation and invalid-file cases.
-- Metadata normalization and metadata/relationship validation.
-- Document chunking.
-- Context selection and memory limits.
-- Document lifecycle behavior.
-- PostgreSQL vector/document storage.
-- PostgreSQL retrieval.
-- Document-hash registry operations.
-- Conversation storage.
+## Evaluation
 
-The `scripts/` directory contains manual terminal probes for parser behavior, ranking output, chunking samples, memory trimming, PostgreSQL configuration and framework behavior. These scripts are intentionally not pytest suites.
+Evaluation artifacts and helpers are present under `evaluation/` and `evaluation_docs/`, but the current scripts are not yet a consistently integrated FastAPI workflow.
+
+The evaluation files include:
+
+- `evaluation_docs/evaluation_dataset.json`
+- `evaluation_docs/response_results.json`
+- `evaluation_docs/evaluated_results.json`
+- `evaluation_docs/evaluation_results.json`, when generated
+
+The generation and evaluation helpers can calculate faithfulness, relevancy, answer relevancy and correctness. The current helper scripts reference older pipeline entry points and file layouts, so inspect and align them before using them as an automated benchmark.
 
 ## Engineering decisions
 
-- **Hybrid retrieval:** combines semantic similarity with exact keyword matching.
-- **Reranking:** applies a cross-encoder to improve candidate ordering before generation.
-- **Explicit orchestration:** retains control over rewriting, retrieval, reranking and synthesis.
-- **PostgreSQL persistence:** stores vectors, document units, hashes and conversation turns.
-- **Persistent ingestion state:** reuses unchanged documents and cached transformations.
-- **Structure-aware chunking:** retains PDF page and Markdown section metadata where possible.
-- **Document lifecycle tracking:** separates inserted, modified, unchanged and removed parent units.
-- **Separate exception boundaries:** startup failures terminate cleanly; query failures do not necessarily terminate the chat loop.
-- **Local models:** avoid hosted LLM APIs for development and evaluation.
+- **FastAPI resource lifespan:** PostgreSQL, embedding, generation, rewriting and reranker resources are initialized once during application startup.
+- **Per-user isolation:** vector retrieval and document operations filter or scope data by `user_id`.
+- **PGVector and PostgreSQL docstore:** vectors and document units use dedicated PostgreSQL-backed LlamaIndex stores.
+- **Explicit lifecycle handling:** inserted, modified, unchanged and removed parent units are classified before ingestion.
+- **SHA-256 reuse:** unchanged files with existing nodes skip re-ingestion.
+- **Dense retrieval with reranking:** semantic candidates are cross-encoder reranked before synthesis.
+- **Conversational memory:** history is loaded from PostgreSQL and kept bounded before each query.
+- **Metadata validation:** chunks and source documents are checked against a metadata contract.
+- **Explicit error boundaries:** API-level upload, file and missing-resource errors are converted into HTTP responses.
+- **Local models:** embeddings and generation run through local Ollama by default.
 
 ## Known limitations
 
-- The current implementation targets document RAG, not repository ingestion or code parsing.
-- Only PDF, TXT and Markdown readers are implemented.
-- Scanned PDFs, OCR, complex tables and layout-aware PDF parsing are not fully supported.
-- PostgreSQL vector and document-store operations are not currently one transaction.
-- File hashing does not detect changes to chunking or embedding configuration.
-- BM25 retrieval is reconstructed from PostgreSQL nodes at startup.
-- Top-k retrieval may miss information needed for document-wide summaries or multi-section questions.
-- Query rewriting can drift from the original intent.
-- Prompt grounding and domain restrictions do not guarantee factual correctness.
-- Conversation memory is restored from PostgreSQL at startup but remains a bounded in-memory window.
-- Evaluation response file names are currently inconsistent.
-- Local model latency and evaluator reliability require further investigation.
-- No production API, authentication, deployment or load testing is included.
+- Repository ingestion, code parsing and source-line references are not implemented.
+- The current prompts and intended examples are gym/domain-specific even though the project vision is repository onboarding.
+- Only PDF, TXT and Markdown uploads are supported.
+- Retrieval is semantic only; the BM25 and hybrid retriever code is not currently active.
+- Scanned PDFs, OCR, complex tables and layout-heavy documents require further work.
+- No authentication or authorization middleware is implemented; the API relies on a caller-provided `user_id`.
+- Document deletion removes the vector/docstore units and SQL document record, but storage operations are not a single database transaction.
+- `file_hash` is also modeled as a unique document field, while registry lookup is scoped by user and filename.
+- A chunking or embedding configuration change does not invalidate an unchanged document solely from its SHA-256 hash.
+- Query rewriting can change or lose some of the original query intent.
+- The response is grounded only by the retrieved context; it does not return source citations or line locations.
+- Conversation history is restored on each request and retained in a bounded in-memory window.
+- Evaluation scripts contain legacy entry points and inconsistent file-name references.
+- No deployment configuration, rate limiting or production access controls are included.
 
 ## Development roadmap
 
 | Iteration | Focus | Status |
 |---|---|---|
-| 1 | RAG fundamentals, framework integration, baseline evaluation and failure handling | Complete |
-| 2 | Ingestion reliability, parsing, metadata, document lifecycle and PostgreSQL storage | In progress |
-| 3 | Retrieval and generation quality, grounding, citations and reliable evaluation | Planned |
-| 4 | Repository-aware RAG, code navigation and developer onboarding | Planned — target portfolio MVP |
+| 1 | FastAPI RAG foundation, PDF/text ingestion and baseline retrieval | Implemented |
+| 2 | Ingestion reliability, metadata, lifecycle handling and PostgreSQL storage | Implemented |
+| 3 | Retrieval quality, grounding, citations and reliable evaluation | In progress |
+| 4 | Repository-aware RAG, code navigation and developer onboarding | Planned |
 | 5 | Performance and scalability | Planned |
 | 6 | Application integration and deployment | Planned |
-| 7 | Production hardening | Optional |
+| 7 | Authentication and production hardening | Planned |
 
-### Repository-aware MVP (Iteration 4)
+### Repository-aware MVP
 
-The planned MVP will focus on ingesting Python repositories, excluding irrelevant files, parsing source code into meaningful function and class units, and retaining file paths, symbol names and line ranges. Hybrid retrieval will combine semantic search with exact identifier matching. Cross-file context and import relationships will support explanations of architecture and execution flows.
+The next major product step is to ingest Python repositories, exclude irrelevant files, parse source code into function, class and module units, and retain file paths, symbol names and line ranges. Retrieval will combine semantic matching with identifier and keyword matching.
 
-The intended onboarding experience includes a project overview, suggested reading order, explanations of important components, and conversational exploration with verifiable source references. Repository-specific evaluation questions will be used to assess whether answers retrieve and explain the appropriate code.
+The onboarding experience is expected to include repository summaries, suggested reading order, architecture explanations and conversational exploration with verifiable source references.
 
 ### Longer-term direction
 
-After the repository-aware MVP, development will focus on incremental indexing, retrieval efficiency, latency, scalability and an application interface suitable for everyday developer use. Broader language support and production-grade access controls may be considered as the system matures. These are directions for future work, not commitments to a particular implementation or release.
+Later work can add incremental indexing, cross-file relationship graphs, repository change detection, broader language support, retrieval efficiency and an application interface suitable for everyday use.
 
 ---
 
-RepoLens was originally developed under the name TestRAG. Its first iteration established the retrieval and generation foundation; subsequent iterations will build the repository intelligence and onboarding experience on top of that foundation.
+RepoLens was originally developed under the name TestRAG. Its first iteration established the document retrieval and generation foundation; subsequent iterations are intended to build repository intelligence and onboarding capabilities on top of it.
