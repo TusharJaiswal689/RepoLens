@@ -4,7 +4,7 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Any, Sequence
 from llama_index.core.schema import BaseNode, Document, MetadataMode
-from evaluation.chunking_diagnostics import chunking_diagnostics
+from misc.evaluation.chunking_diagnostics import chunking_diagnostics
 
 
 def setup_ingestion_logger(

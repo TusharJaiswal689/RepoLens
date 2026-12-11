@@ -4,7 +4,7 @@ from llama_index.core.node_parser import SentenceSplitter, MarkdownNodeParser
 
 import re
 
-from evaluation.chunking_diagnostics import chunking_diagnostics
+from misc.evaluation.chunking_diagnostics import chunking_diagnostics
 
 long_text = """
 # Employee Handbook

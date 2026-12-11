@@ -5,9 +5,11 @@ from fastapi import FastAPI
 
 from app.core.db_config import Base, engine
 from app.core.dependency import Dependencies
-from app.routers import chat, documents, users
-from evaluation.ingestion_diagnostics import setup_ingestion_logger
-from evaluation.retrieval_diagnostics import setup_retrieval_logger
+from app.routers import chats
+from app.routers import users
+from app.routers import documents
+from misc.evaluation.ingestion_diagnostics import setup_ingestion_logger
+from misc.evaluation.retrieval_diagnostics import setup_retrieval_logger
 
 
 @asynccontextmanager
@@ -34,4 +36,4 @@ app = FastAPI(title="RAG API", lifespan=lifespan)
 
 app.include_router(users.router)
 app.include_router(documents.router)
-app.include_router(chat.router)
+app.include_router(chats.router)

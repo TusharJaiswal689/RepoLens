@@ -1,8 +1,11 @@
 from uuid import UUID
+from typing import Annotated
 
 from sqlalchemy.engine import URL
 from sqlalchemy.ext.asyncio import AsyncSession
-from fastapi import Depends, Request
+from fastapi import Depends, Request, HTTPException, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy import select
 
 from llama_index.core import VectorStoreIndex
 from llama_index.llms.ollama import Ollama
@@ -17,6 +20,9 @@ from llama_index.vector_stores.postgres import PGVectorStore
 from llama_index.storage.docstore.postgres import PostgresDocumentStore
 
 
+
+from app.database.models.models import User
+from app.services.auth.user import Authentication, InvalidCredentialsError
 from app.core.db_config import get_db
 from app.core.config import (
     DB_URL,
@@ -107,7 +113,7 @@ def get_retrieval_pipeline(
     request: Request,
     db: AsyncSession = Depends(get_db),
 ):
-    from app.retriever.retrieval_pipeline import RetrievalPipeline
+    from app.services.retriever.retrieval_pipeline import RetrievalPipeline
 
     return RetrievalPipeline(
         db=db,
@@ -122,7 +128,7 @@ def get_ingestion_pipeline(
     request: Request,
     db: AsyncSession = Depends(get_db),
 ):
-    from app.ingestion.ingestion_pipeline import IngestionPipeline
+    from app.services.ingestion.ingestion_pipeline import IngestionPipeline
 
     return IngestionPipeline(
         db=db,
@@ -132,7 +138,7 @@ def get_ingestion_pipeline(
     )
 
 def get_document_lifecycle(request: Request):
-    from app.file_handling.document_lifecycle import DocumentLifecycle
+    from app.services.file_handling.document_lifecycle import DocumentLifecycle
 
     return DocumentLifecycle(
         vector_store=request.app.state.vector_store,
@@ -153,6 +159,43 @@ def _get_db_uri_strings() -> tuple[str, str]:
     async_uri = base_uri.replace("postgresql://", "postgresql+asyncpg://", 1)
     return base_uri, async_uri
 
+bearer_scheme = HTTPBearer(auto_error=False)
+
+async def get_current_user(
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+    db: AsyncSession = Depends(get_db),
+    auth: Authentication = Depends(Authentication),
+) -> User:
+    auth_header = {"WWW-Authenticate": "Bearer"}
+
+    if credentials is None or credentials.scheme.lower() != "bearer":
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Not authenticated.",
+            headers=auth_header,
+        )
+
+    try:
+        user_id = auth.decode_jwt(credentials.credentials)
+    except InvalidCredentialsError as e:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=str(e),
+            headers=auth_header,
+        )
+
+    result = await db.execute(select(User).where(User.id == user_id))
+    user = result.scalars().first()
+    if user is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="User no longer exists.",
+            headers=auth_header,
+        )
+
+    return user
+
+CurrentUser = Annotated[User, Depends(get_current_user)]
 
 
 

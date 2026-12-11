@@ -1,53 +1,72 @@
-from uuid import UUID
-
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
 
 from app.core.db_config import db_dependency
-from app.core.dependency import get_document_lifecycle
-from app.database.models.models import User
-from app.database.ops.document_registry import DocumentRegistry
-from app.file_handling.document_lifecycle import DocumentLifecycle
-from app.schemas.user import UserCreateRequest, UserResponse
+from app.core.dependency import CurrentUser, get_document_lifecycle
+from app.schemas.user import (
+    TokenResponse,
+    UserLoginRequest,
+    UserCreateRequest,
+    UserResponse,
+)
+from app.services.auth.user import (
+    Authentication,
+    InvalidCredentialsError,
+    UsernameAlreadyExistsError,
+    UserNotFoundError,
+)
+from app.services.file_handling.document_lifecycle import DocumentLifecycle
 
 router = APIRouter(prefix="/users", tags=["Users"])
 
-
-@router.post("", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
-async def create_user(payload: UserCreateRequest, db: db_dependency):
-    new_user = User(username=payload.username.strip())
-    db.add(new_user)
-    try:
-        await db.commit()
-        await db.refresh(new_user)
-    except IntegrityError:
-        await db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=f"Username '{payload.username}' already exists.",
-        )
-
-    return new_user
-
-
-@router.delete("/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_user(
-    user_id: UUID,
+@router.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
+async def create_user(
     db: db_dependency,
-    lifecycle: DocumentLifecycle = Depends(get_document_lifecycle),
+    payload: UserCreateRequest,
+    auth: Authentication = Depends(Authentication),
 ):
-    result = await db.execute(select(User).where(User.id == user_id))
-    user = result.scalars().first()
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found.")
+    username = payload.username.strip()
+    try:
+        return await auth.register_user(db, username=username, password=payload.password)
+    except UsernameAlreadyExistsError as e:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
 
-    user_docs = await DocumentRegistry.list_by_user(db, user_id=user_id)
-    for doc in user_docs:
-        parent_ids = await lifecycle.get_existing_parent_ids(
-            user_id, str(doc.logical_doc_id)
+@router.post("/login", response_model=TokenResponse, status_code=status.HTTP_200_OK)
+async def login(
+    db: db_dependency,
+    payload: UserLoginRequest,
+    auth: Authentication = Depends(Authentication),
+):
+    username = payload.username.strip()
+    try:
+        user, token = await auth.login_user(
+            db, username=username, password=payload.password
         )
-        await lifecycle.delete_parent_units(parent_ids)
+        return TokenResponse(access_token=token, user_id=user.id)
+    except InvalidCredentialsError as e:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=str(e),
+            headers={"WWW-Authenticate": "Bearer"},
+        )
 
-    await db.delete(user)
-    await db.commit()
+@router.get("/me", response_model=UserResponse, status_code=status.HTTP_200_OK)
+async def get_me(current_user: CurrentUser):
+    return current_user
+
+@router.delete("/me", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_me(
+    db: db_dependency,
+    current_user: CurrentUser,
+    lifecycle: DocumentLifecycle = Depends(get_document_lifecycle),
+    auth: Authentication = Depends(Authentication),
+):
+    try:
+        await auth.delete_user(
+            db=db,
+            user =current_user,
+            lifecycle=lifecycle
+        )
+    except UserNotFoundError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
+    except InvalidCredentialsError as e:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(e))
