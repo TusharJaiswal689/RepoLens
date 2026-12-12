@@ -16,10 +16,9 @@ from app.services.file_handling.parsing_errors import (
 def test_pdf_fixture_parsing_behaviour(fixture_storage_dir, filename):
     path = fixture_storage_dir / filename
     loader = DocumentLoader()
-    reader = loader.get_reader(path)
 
     try:
-        documents = reader.load_data(file=path)
+        documents = loader.load_documents(path, original_filename=filename)
     except DocumentParsingError as error:
         assert error.code in (
             ParsingErrorCode.CORRUPT_DOCUMENT,
@@ -39,7 +38,7 @@ def test_pdf_fixture_parsing_behaviour(fixture_storage_dir, filename):
 def test_text_fixture_usable_content(fixture_storage_dir, filename, usable_text):
     path = fixture_storage_dir / filename
     loader = DocumentLoader()
-    documents = loader.load_documents(path, topic="Testing")
+    documents = loader.load_documents(path, original_filename=filename)
 
     assert documents
     assert bool(documents[0].text.strip()) is usable_text

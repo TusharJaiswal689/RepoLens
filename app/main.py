@@ -18,7 +18,7 @@ async def lifespan(app: FastAPI):
         await conn.run_sync(Base.metadata.create_all)
 
     setup_ingestion_logger(level=logging.INFO)
-    setup_retrieval_logger(level=logging.INFO, file_level=logging.DEBUG)
+    setup_retrieval_logger(level=logging.INFO, file_level=logging.INFO)
 
     app.state.llm_client = Dependencies.get_gen_model()
     app.state.embed_model = Dependencies.get_embed_model()

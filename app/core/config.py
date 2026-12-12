@@ -28,9 +28,9 @@ EMBED_DIM = 768
 
 # models
 EMBED_MODEL = "nomic-embed-text"
-GEN_MODEL = "qwen2.5:3b"
+GEN_MODEL = "qwen3:8b"
 RERANKER_MODEL = "cross-encoder/ms-marco-MiniLM-L-6-v2"
-REWRITER_MODEL = "qwen2.5:3b"
+REWRITER_MODEL = "qwen3:8b"
 
 # file_validation.py
 MAX_FILE_SIZE = 50 * 1024 * 1024

@@ -5,7 +5,7 @@ import pytest
 
 @pytest.fixture
 def fixture_storage_dir():
-    return Path(__file__).resolve().parents[1] / "misc" / "storage"
+    return Path(__file__).resolve().parents[1] / "storage"
 
 
 def pytest_configure(config):

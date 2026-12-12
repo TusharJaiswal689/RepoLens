@@ -18,6 +18,7 @@ from llama_index.core.postprocessor import SentenceTransformerRerank
 # from llama_index.core.vector_stores.utils import metadata_dict_to_node
 from llama_index.vector_stores.postgres import PGVectorStore
 from llama_index.storage.docstore.postgres import PostgresDocumentStore
+from llama_index.core.vector_stores.types import VectorStoreQueryMode
 
 
 
@@ -47,6 +48,8 @@ class Dependencies:
             schema_name=DB_SCHEMA,
             table_name=VECTOR_TABLE,
             embed_dim=EMBED_DIM,
+            hybrid_search=True,
+            text_search_config="english"
         )
 
     @staticmethod
@@ -60,7 +63,10 @@ class Dependencies:
 
     @staticmethod
     def get_embed_model() -> OllamaEmbedding:
-        return OllamaEmbedding(model_name=EMBED_MODEL)
+        return OllamaEmbedding(
+            model_name=EMBED_MODEL,
+            ollama_additional_kwargs={"options": {"num_gpu": 0}},
+        )
 
     @staticmethod
     def get_gen_model() -> Ollama:
@@ -103,9 +109,18 @@ class Dependencies:
             embed_model=embed_model,
         )
 
+    # @staticmethod
+    # def get_semantic_retriever(index: VectorStoreIndex, filters: MetadataFilters):
+    #     return index.as_retriever(similarity_top_k=5, filters=filters)
+    
     @staticmethod
-    def get_semantic_retriever(index: VectorStoreIndex, filters: MetadataFilters):
-        return index.as_retriever(similarity_top_k=5, filters=filters)
+    def get_hybrid_retriever(index: VectorStoreIndex, filters: MetadataFilters):
+        return index.as_retriever(
+            vector_store_query_mode=VectorStoreQueryMode.HYBRID,
+            similarity_top_k=5,
+            sparse_top_k=5,
+            filters=filters,
+        )
 
 
 # ====== FASTAPI FACTORY DEPENDENCIES ======
@@ -218,15 +233,6 @@ CurrentUser = Annotated[User, Depends(get_current_user)]
 
     #     return collection, vector_store
     
-    # @staticmethod
-    # def get_db_connection():
-    #     return psycopg2.connect(
-    #         host=DB_HOST,
-    #         port=DB_PORT,
-    #         dbname=DB_NAME,
-    #         user=DB_USER,
-    #         password=DB_PASSWORD
-    #     )
 # ====== FILTERS ======
 
     # @staticmethod

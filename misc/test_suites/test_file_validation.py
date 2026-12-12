@@ -15,11 +15,11 @@ def validator():
 
 
 def test_valid_pdf(validator):
-    assert validator.validate_file("app/data/90DayGym.pdf").is_file()
+    assert validator.validate_file("data/90DayGym.pdf").is_file()
 
 
 def test_valid_text(validator):
-    assert validator.validate_file("app/data/test.txt").is_file()
+    assert validator.validate_file("data/test.txt").is_file()
 
 
 @pytest.mark.parametrize(

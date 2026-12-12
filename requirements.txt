@@ -24,8 +24,13 @@ sentence-transformers
 # pinecone
 
 # ===== API & SERVER =====
-# fastapi
-# uvicorn
+fastapi
+uvicorn
+python-multipart
+asyncpg
+PyJWT
+bcrypt
+httpx
 
 # ===== FILE HANDLING =====
 # pypdf
@@ -41,3 +46,4 @@ python-dotenv
 
 # ===== TESTING =====
 pytest
+pytest-asyncio
