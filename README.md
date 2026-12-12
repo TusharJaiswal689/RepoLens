@@ -384,19 +384,25 @@ The response includes the original query, rewritten query, retrieved contexts, g
 
 ## Testing
 
-Run tests that do not require PostgreSQL or Ollama:
+Run the unit tests without PostgreSQL or Ollama:
 
 ```powershell
-python -m pytest misc/test_suites -m "not integration" -q
+python -m pytest -m "not integration" -q
 ```
 
-Run the complete suite with external services available:
+Run only the integration tests:
 
 ```powershell
-python -m pytest misc/test_suites -q
+python -m pytest -m integration -q
 ```
 
-Integration tests cover PostgreSQL vector storage and retrieval; the rest cover chunking, metadata, file validation, lifecycle behavior, registries, conversation storage, memory and reader behavior.
+Run the full suite (unit and integration tests):
+
+```powershell
+python -m pytest -q
+```
+
+Integration tests require PostgreSQL and Ollama; the rest cover authentication, chunking, metadata, file validation, lifecycle behavior, registries, conversation storage, memory and reader behavior.
 
 ## Evaluation
 

@@ -19,7 +19,10 @@ async def test_password_hash_round_trip():
 
 
 def test_jwt_round_trip(monkeypatch):
-    monkeypatch.setattr("app.services.auth.user.SECRET", "test-secret-that-is-at-least-32-bytes")
+    monkeypatch.setattr(
+        "app.services.auth.user.SECRET",
+        "test-secret-that-is-at-least-32-bytes",
+    )
     monkeypatch.setattr("app.services.auth.user.ALGORITHM", "HS256")
 
     auth = Authentication()
@@ -30,7 +33,10 @@ def test_jwt_round_trip(monkeypatch):
 
 
 def test_jwt_rejects_invalid_token(monkeypatch):
-    monkeypatch.setattr("app.services.auth.user.SECRET", "test-secret-that-is-at-least-32-bytes")
+    monkeypatch.setattr(
+        "app.services.auth.user.SECRET",
+        "test-secret-that-is-at-least-32-bytes",
+    )
     monkeypatch.setattr("app.services.auth.user.ALGORITHM", "HS256")
 
     with pytest.raises(InvalidCredentialsError):

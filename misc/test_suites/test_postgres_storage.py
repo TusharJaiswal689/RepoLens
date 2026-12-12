@@ -13,11 +13,15 @@ def test_postgres_vector_and_document_storage():
     docstore = Dependencies.get_docstore()
     embed_model = Dependencies.get_embed_model()
     node_id = f"postgres_test_{uuid4().hex}"
+    test_user_id = uuid4()
 
     node = TextNode(
         id_=node_id,
         text="PostgreSQL supports vector similarity search.",
-        metadata={"source": "postgres_test.txt"},
+        metadata={
+            "source": "postgres_test.txt",
+            "user_id": str(test_user_id),
+        },
     )
 
     try:
@@ -32,7 +36,10 @@ def test_postgres_vector_and_document_storage():
         assert stored_node.metadata == node.metadata
 
         index = Dependencies.get_index(vector_store, embed_model)
-        results = index.as_retriever(similarity_top_k=1).retrieve(
+        results = index.as_retriever(
+            similarity_top_k=1,
+            filters=Dependencies.get_user_filters(test_user_id),
+        ).retrieve(
             "What supports vector search?"
         )
 
